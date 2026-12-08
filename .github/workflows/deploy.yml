@@ -32,6 +32,11 @@ jobs:
           npm install --silent
           npm run build
 
+      - name: Run Frontend Component Tests
+        run: |
+          cd frontend
+          npm run test:componentes
+
   test-backend-postgres:
     name: Backend Tests (PostgreSQL)
     runs-on: ubuntu-latest
