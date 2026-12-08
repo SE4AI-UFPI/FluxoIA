@@ -89,6 +89,47 @@ chmod +x /var/www/fluxoia/scripts/deploy.sh
 
 Pronto! Acesse no navegador: `http://<IP_DA_SUA_VPS>`
 
+### 2.8 Módulo de Orientações (assistente público)
+
+O assistente de Orientações responde **sem login** e usa um cache próprio para o
+rate limit. Três passos são obrigatórios em produção:
+
+1. **Tabela de cache dos contadores** — o `scripts/deploy.sh` já executa
+   `manage.py createcachetable` logo após as migrações. Para rodar manualmente:
+   ```bash
+   cd /var/www/fluxoia
+   source backend/venv/bin/activate
+   python backend/manage.py createcachetable
+   ```
+   Sem essa tabela (e sem Redis), o rate limit falha com erro de banco.
+   Alternativa compartilhada entre workers: definir `REDIS_URL` no `.env`
+   (requer servidor Redis e o pacote `redis` instalado no venv).
+
+2. **Habilitar a flag e ajustar os limites** no `/var/www/fluxoia/backend/.env`:
+   ```bash
+   ORIENTACOES_ENABLED=True
+   ORIENTACOES_THROTTLE_SESSAO=10/min
+   ORIENTACOES_THROTTLE_IP=300/hour
+   ORIENTACOES_RETENCAO_DIAS=365
+   ```
+
+3. **Indexar o corpus oficial** (apenas processos validados pelo coordenador) e
+   manter o índice atualizado após cada publicação:
+   ```bash
+   python backend/manage.py reindexar_orientacoes
+   python backend/manage.py seed_sinonimos_orientacoes   # vocabulário inicial
+   ```
+
+O comando `manage.py check` emite o aviso `orientacoes.W001` se a flag estiver
+ligada com `DEBUG=False` e o cache `throttle` for LocMemCache (contadores não
+compartilhados entre workers).
+
+Para aplicar a política de retenção (LGPD), agende a limpeza mensal:
+```bash
+sudo crontab -e
+# 0 4 1 * * cd /var/www/fluxoia && backend/venv/bin/python backend/manage.py limpar_orientacoes >> backend/logs/limpar_orientacoes.log 2>&1
+```
+
 ---
 
 ## 3. Configurar CI/CD com GitHub Actions
