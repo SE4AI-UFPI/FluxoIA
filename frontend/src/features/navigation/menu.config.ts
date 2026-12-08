@@ -130,3 +130,18 @@ export const MENU_ITEMS: MenuConfigItem[] = [
     section: 'administracao',
   },
 ]
+
+/**
+ * Itens exibidos no modo "acesso livre" (sem login).
+ *
+ * Nada de mapeamento, governança, indicadores ou administração: essas funções
+ * continuam exigindo autenticação e permissão de papel.
+ */
+export const MENU_ITEMS_PUBLICOS: Array<Pick<MenuConfigItem, 'id' | 'label' | 'path' | 'icon'>> = [
+  {
+    id: 'orientacoes',
+    label: 'Orientações',
+    path: '/orientacoes',
+    icon: HelpCircle,
+  },
+]

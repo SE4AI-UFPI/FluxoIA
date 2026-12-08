@@ -14,6 +14,7 @@ import { SystemSettingsPage } from '@/features/admin/settings/SystemSettingsPage
 import { NewDemandPage } from '@/features/governance/pages/NewDemandPage'
 import { NotificationsPage } from '@/features/notifications/NotificationsPage'
 import { QuestionsManagementPage } from '@/features/admin/questions/QuestionsManagementPage'
+import { OrientacoesPage } from '@/features/orientacoes/pages/OrientacoesPage'
 import { canAccessMenu } from '@/features/navigation/permissions.config'
 import { Sidebar } from '@/features/navigation/sidebar'
 
@@ -186,6 +187,7 @@ export function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/orientacoes" element={<OrientacoesPage />} />
           <Route path="/ativar-conta" element={<ActivateAccountPage />} />
           <Route
             path="/"

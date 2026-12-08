@@ -36,6 +36,13 @@ TEXTO_LIMITE_MENSAGENS = (
     'consulta na página de Orientações.'
 )
 
+TEXTO_NENHUM_CANDIDATO = (
+    'Entendido — nenhum dos processos sugeridos é o que você precisa.\n\n'
+    'Registrei a lacuna para a equipe responsável avaliar a publicação desse processo '
+    'no FluxoIA. Enquanto isso, o caminho mais rápido é procurar o protocolo geral ou a '
+    'ouvidoria do órgão, que conseguem encaminhar o pedido mesmo sem o fluxo publicado.'
+)
+
 
 def habilitado() -> bool:
     return bool(getattr(settings, 'ORIENTACOES_ENABLED', False))
@@ -46,7 +53,7 @@ def _limiar_confianca() -> float:
 
 
 def _limiar_confirmacao() -> float:
-    """Piso abaixo do qual nem vale a pena confirmar com o cidadão."""
+    """Piso abaixo do qual nem vale a pena apresentar candidatos ao colaborador."""
     return float(getattr(settings, 'ORIENTACOES_LIMIAR_CONFIRMACAO', 0.15))
 
 
@@ -144,17 +151,20 @@ def _responder_com_indice(consulta: OrientacaoConsulta, indice: IndiceOrientacao
     )
     consulta.refresh_from_db()
 
+    evidencias_resposta = {
+        'passos': evidencias.get('passos') or [],
+        'etapa_atual': evidencias.get('etapa_atual') or '',
+        'documentos': evidencias.get('documentos') or [],
+        'prazo': evidencias.get('prazo') or '',
+        'condicoes': evidencias.get('condicoes') or [],
+    }
+
     _registrar_mensagem(
         consulta,
         PapelMensagemOrientacao.ASSISTENTE,
         texto,
         fontes=fontes,
-        evidencias={
-            'passos': evidencias.get('passos') or [],
-            'documentos': evidencias.get('documentos') or [],
-            'prazo': evidencias.get('prazo') or '',
-            'condicoes': evidencias.get('condicoes') or [],
-        },
+        evidencias=evidencias_resposta,
     )
 
     return _payload(
@@ -162,16 +172,18 @@ def _responder_com_indice(consulta: OrientacaoConsulta, indice: IndiceOrientacao
         resposta=texto,
         fontes=fontes,
         em_revisao=indice.em_revisao,
-        evidencias={
-            'passos': evidencias.get('passos') or [],
-            'documentos': evidencias.get('documentos') or [],
-            'prazo': evidencias.get('prazo') or '',
-            'condicoes': evidencias.get('condicoes') or [],
-        },
+        evidencias=evidencias_resposta,
     )
 
 
-def _responder_nao_encontrada(consulta: OrientacaoConsulta, termo: str) -> dict[str, Any]:
+def _responder_nao_encontrada(
+    consulta: OrientacaoConsulta,
+    termo: str,
+    *,
+    prefixo: str = '',
+) -> dict[str, Any]:
+    texto = f'{prefixo}\n\n{TEXTO_NAO_ENCONTRADA}' if prefixo else TEXTO_NAO_ENCONTRADA
+
     OrientacaoConsulta.objects.filter(pk=consulta.pk).update(
         status=StatusConsultaOrientacao.NAO_ENCONTRADA,
         processo=None,
@@ -180,21 +192,13 @@ def _responder_nao_encontrada(consulta: OrientacaoConsulta, termo: str) -> dict[
     consulta.refresh_from_db()
 
     registro_nao_encontrado.registrar(termo=termo, consulta=consulta)
-    _registrar_mensagem(consulta, PapelMensagemOrientacao.ASSISTENTE, TEXTO_NAO_ENCONTRADA)
-    return _payload(consulta, resposta=TEXTO_NAO_ENCONTRADA)
+    _registrar_mensagem(consulta, PapelMensagemOrientacao.ASSISTENTE, texto)
+    return _payload(consulta, resposta=texto)
 
 
-def _responder_esclarecimento(
-    consulta: OrientacaoConsulta,
-    candidatos,
-    *,
-    confirmacao: bool = False,
-) -> dict[str, Any]:
+def _responder_esclarecimento(consulta: OrientacaoConsulta, candidatos) -> dict[str, Any]:
     opcoes = esclarecimento.montar_opcoes(candidatos)
-    if confirmacao and opcoes:
-        texto = esclarecimento.texto_confirmacao(opcoes[0])
-    else:
-        texto = esclarecimento.texto_pergunta(opcoes)
+    texto = esclarecimento.texto_pergunta(opcoes)
 
     OrientacaoConsulta.objects.filter(pk=consulta.pk).update(
         status=StatusConsultaOrientacao.ESCLARECIMENTO,
@@ -208,6 +212,9 @@ def _responder_esclarecimento(
 
 
 def _processar(consulta: OrientacaoConsulta, texto: str, *, escolhido: dict[str, Any] | None = None) -> dict[str, Any]:
+    if escolhido and escolhido.get('acao') == esclarecimento.ACAO_NENHUM:
+        return _responder_nao_encontrada(consulta, texto, prefixo=TEXTO_NENHUM_CANDIDATO)
+
     if escolhido and escolhido.get('processo_id'):
         indice = IndiceOrientacao.objects.select_related('processo', 'versao').filter(
             processo_id=escolhido['processo_id'],
@@ -236,9 +243,9 @@ def _processar(consulta: OrientacaoConsulta, texto: str, *, escolhido: dict[str,
 
     if melhor.score < _limiar_confianca():
         if esclarecimentos_feitos < _max_esclarecimentos():
-            # Um único candidato plausível: confirma com o cidadão em vez de
-            # responder sobre o processo errado ou dizer que não encontrou.
-            return _responder_esclarecimento(consulta, candidatos, confirmacao=True)
+            # Evidência fraca: em vez de responder sobre o processo errado, mostra
+            # as opções (com o escopo de cada uma) e deixa o colaborador decidir.
+            return _responder_esclarecimento(consulta, candidatos)
         return _responder_nao_encontrada(consulta, texto)
 
     return _responder_com_indice(consulta, melhor.indice, texto)
@@ -258,7 +265,7 @@ def consultar(*, sessao_id: str, texto: str, ip: str | None = None) -> dict[str,
 
     try:
         return _processar(consulta, texto_mascarado)
-    except Exception as erro:  # noqa: BLE001 - nunca expor stack ao cidadão
+    except Exception as erro:  # noqa: BLE001 - nunca expor stack ao colaborador
         logger.exception('Falha ao processar consulta de orientação: %s', erro)
         OrientacaoConsulta.objects.filter(pk=consulta.pk).update(status=StatusConsultaOrientacao.ERRO)
         consulta.refresh_from_db()

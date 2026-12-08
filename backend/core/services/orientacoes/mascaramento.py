@@ -54,6 +54,7 @@ _PADROES: tuple[tuple[str, re.Pattern[str]], ...] = (
 _MARCADORES_NOME = (
     r'sr|sra|srta|senhor|senhora|senhores|'
     r'requerente|cidad[aã]o|cidad[aã]|interessad[oa]|'
+    r'colaborador|colaboradora|servidor|servidora|'
     r'nome|autuad[oa]|propriet[aá]ri[oa]|solicitante|respons[aá]vel'
 )
 

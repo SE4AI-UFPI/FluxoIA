@@ -131,6 +131,32 @@ class TestOrientacoesAPI:
         assert resposta.data['status'] == StatusConsultaOrientacao.ESCLARECIMENTO
         assert len(resposta.data['opcoes']) >= 2
 
+        # Cada candidato traz a linha de escopo; a última opção é "Nenhum destes".
+        candidatos = [opcao for opcao in resposta.data['opcoes'] if opcao['acao'] == 'processo']
+        assert candidatos
+        assert all(opcao['escopo'] for opcao in candidatos)
+        assert resposta.data['opcoes'][-1]['acao'] == 'nenhum'
+        assert resposta.data['opcoes'][-1]['nome'] == 'Nenhum destes'
+
+    def test_escolher_nenhum_destes_registra_a_lacuna(self, settings):
+        settings.ORIENTACOES_LIMIAR_CONFIANCA = 0.99
+
+        primeira = self._consultar('protocolo alvara')
+        assert primeira.data['status'] == StatusConsultaOrientacao.ESCLARECIMENTO
+
+        resposta = self.client.post(
+            f'/api/orientacoes/consultas/{primeira.data["consulta_id"]}/mensagens/',
+            {'mensagem': 'nenhum destes'},
+            format='json',
+            HTTP_X_SESSAO_ORIENTACAO=SESSAO,
+        )
+
+        assert resposta.status_code == 200, resposta.data
+        assert resposta.data['status'] == StatusConsultaOrientacao.NAO_ENCONTRADA
+        assert resposta.data['processo'] is None
+        assert 'Nenhum' in resposta.data['resposta'] or 'nenhum' in resposta.data['resposta']
+        assert OrientacaoNaoEncontrada.objects.count() == 1
+
     def test_escolha_da_opcao_resolve_a_consulta(self, settings):
         settings.ORIENTACOES_LIMIAR_CONFIANCA = 0.99
 

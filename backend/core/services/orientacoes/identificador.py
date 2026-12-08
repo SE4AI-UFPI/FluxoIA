@@ -1,5 +1,5 @@
 """
-Identificação do processo oficial correspondente à pergunta do cidadão.
+Identificação do processo oficial correspondente à pergunta do colaborador.
 
 Estratégia da Fase 1 (sem embeddings):
 
@@ -179,8 +179,8 @@ def reordenar_com_llm(texto: str, candidatos: list[Candidato]) -> list[Candidato
         for candidato in candidatos
     )
     system_prompt = (
-        'Você apoia um assistente público de orientação processual. Receberá a pergunta de um '
-        'cidadão e uma lista fechada de processos oficiais. Sua única tarefa é ordenar os '
+        'Você apoia um assistente de orientação processual. Receberá a pergunta de um '
+        'colaborador e uma lista fechada de processos oficiais. Sua única tarefa é ordenar os '
         'processos por aderência à pergunta. Responda apenas com JSON válido no formato '
         '{"ordem": ["<id>", ...], "confianca": 0.0}. Nunca invente ids fora da lista.'
     )

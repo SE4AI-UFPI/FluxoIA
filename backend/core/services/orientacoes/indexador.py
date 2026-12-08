@@ -10,9 +10,8 @@ Regra de negócio (Fase 1):
   criada até ``publicado_em``.
 * Se o processo voltou para modelagem/correção (ou existe versão mais nova), o
   índice é marcado com ``em_revisao=True`` e a resposta sinaliza isso ao
-  cidadão, sem trocar a fonte oficial.
+  colaborador, sem trocar a fonte oficial.
 """
-
 from __future__ import annotations
 
 from typing import Any

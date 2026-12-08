@@ -47,7 +47,7 @@ def linha_base_oficial(processo, fontes: list[dict[str, Any]]) -> str:
 
 
 def montar_fontes(processo, indice) -> list[dict[str, Any]]:
-    """Referências exibidas ao cidadão (rastreabilidade da resposta)."""
+    """Referências exibidas ao colaborador (rastreabilidade da resposta)."""
     return [
         {
             'processo_id': str(processo.id),
@@ -133,7 +133,7 @@ def redigir(
     user_prompt = (
         f'EVIDENCIAS (JSON):\n{json.dumps(evidencias, ensure_ascii=False, indent=2)}\n\n'
         f'FONTES:\n{json.dumps(fontes, ensure_ascii=False, indent=2)}\n\n'
-        'Redija a orientação para o cidadão seguindo as regras.'
+        'Redija a orientação para o colaborador seguindo as regras.'
     )
 
     try:

@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 import type { PapelUsuario, Usuario } from '@/types/auth'
 
 export type MenuId =
+  | 'orientacoes'
   | 'dashboard'
   | 'new-demand'
   | 'process-map'

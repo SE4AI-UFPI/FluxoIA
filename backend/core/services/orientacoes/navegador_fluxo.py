@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .normalizacao import tokenizar
+
 TIPOS_TAREFA = {'task', 'serviceTask', 'userTask', 'manualTask', 'businessRuleTask'}
 
 
@@ -102,6 +104,37 @@ def passos_na_ordem(estrutura: dict[str, Any]) -> list[dict[str, Any]]:
     return passos
 
 
+def sugerir_etapa_atual(estrutura: dict[str, Any], pergunta: str) -> str:
+    """
+    Sugere em qual etapa o colaborador está, para o painel "Você está aqui".
+
+    Heurística determinística: a etapa cujo nome melhor casa com os termos da
+    pergunta. Sem correspondência, devolve a primeira etapa (o início do fluxo).
+    """
+    passos = passos_na_ordem(estrutura)
+    if not passos:
+        return ''
+
+    tokens_pergunta = set(tokenizar(pergunta))
+    if tokens_pergunta:
+        melhor_nome = ''
+        melhor_score = 0.0
+        for passo in passos:
+            tokens_etapa = set(tokenizar(passo.get('nome') or ''))
+            if not tokens_etapa:
+                continue
+            interseccao = tokens_pergunta & tokens_etapa
+            if not interseccao:
+                continue
+            score = len(interseccao) / len(tokens_etapa)
+            if score > melhor_score:
+                melhor_nome, melhor_score = passo['nome'], score
+        if melhor_nome and melhor_score >= 0.34:
+            return melhor_nome
+
+    return passos[0]['nome']
+
+
 def listar(valor: Any) -> list[str]:
     """Converte listas/strings da ficha técnica em lista de textos limpos."""
     if not valor:
@@ -128,6 +161,7 @@ def montar_evidencias(estrutura: dict[str, Any], pergunta: str = '') -> dict[str
         'pergunta': pergunta,
         'resumo': (estrutura.get('resumo_modelo') or '').strip(),
         'passos': passos,
+        'etapa_atual': sugerir_etapa_atual(estrutura, pergunta),
         'raias': [nome for nome in (_raias(estrutura).values()) if nome],
         'documentos': listar(ficha.get('documentacao')),
         'prazo': ' '.join(listar(ficha.get('observacoes_prazo'))),

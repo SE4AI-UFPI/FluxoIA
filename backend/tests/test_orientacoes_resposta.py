@@ -37,9 +37,21 @@ class TestNavegadorFluxo:
         assert 'Documentação incompleta' in evidencias['condicoes']
         assert 'Protocolo Web' in evidencias['sistemas']
 
+    def test_etapa_atual_e_sugerida_pelo_texto_da_pergunta(self):
+        evidencias = montar_evidencias(
+            ESTRUTURA_PROTOCOLO,
+            'ja conferi a documentacao, e agora?',
+        )
+
+        assert evidencias['etapa_atual'] == 'Conferir documentação'
+
+    def test_etapa_atual_cai_na_primeira_etapa_sem_correspondencia(self):
+        evidencias = montar_evidencias(ESTRUTURA_PROTOCOLO, 'bom dia, preciso de ajuda')
+
+        assert evidencias['etapa_atual'] == 'Receber solicitação do cidadão'
+
     def test_tarefas_desconectadas_ainda_aparecem(self):
-        estrutura = {
-            'elementos': [
+        estrutura = {            'elementos': [
                 {'id': 'start', 'tipo': 'startEvent', 'nome': 'Início', 'raia_id': 'r'},
                 {'id': 'solto', 'tipo': 'task', 'nome': 'Etapa avulsa', 'raia_id': 'r'},
             ],

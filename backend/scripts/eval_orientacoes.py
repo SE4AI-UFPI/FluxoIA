@@ -187,31 +187,36 @@ def _avaliar_conjunto(resultados: list[dict]) -> dict:
             'confirmacoes_que_viraram_resposta': sum(
                 1 for item in sem_processo if item['aceite_indevido_respondido']
             ),
+            'confirmacoes_com_nenhum': sum(
+                1 for item in sem_processo if item['recusa_manteve_abstencao']
+            ),
         },
     }
 
 
-def _simular_aceite_indevido(pergunta: str) -> dict:
+def _simular_escolha(pergunta: str, escolha: str) -> dict:
     """
-    Mede o pior caso: o cidadão aceita a sugestão que o assistente ofereceu.
+    Reencena a conversa escolhendo uma das opções apresentadas.
 
-    Usado apenas em perguntas SEM processo esperado — qualquer resposta obtida
-    depois do aceite é, por definição, uma resposta errada.
+    ``escolha`` aceita o número da opção (``'1'``) ou ``'nenhum'``. Para as
+    perguntas sem processo esperado, qualquer resposta obtida ao escolher um
+    processo é, por definição, uma resposta errada.
     """
-    dados = service.consultar(sessao_id=f'{SESSAO}-aceite', texto=pergunta)
+    dados = service.consultar(sessao_id=f'{SESSAO}-escolha', texto=pergunta)
     opcoes = dados.get('opcoes') or []
     if not opcoes:
-        return {'respondido': False, 'codigo': None}
+        return {'status': dados.get('status'), 'codigo': None, 'respondeu': False}
 
     consulta = service.obter_consulta(dados['consulta_id'])
     if consulta is None:
-        return {'respondido': False, 'codigo': None}
+        return {'status': dados.get('status'), 'codigo': None, 'respondeu': False}
 
-    segunda = service.continuar(consulta=consulta, texto='1')
+    segunda = service.continuar(consulta=consulta, texto=escolha)
     processo = segunda.get('processo') or {}
     return {
-        'respondido': segunda.get('status') == StatusConsultaOrientacao.RESPONDIDA.value,
+        'status': segunda.get('status'),
         'codigo': processo.get('codigo'),
+        'respondeu': segunda.get('status') == StatusConsultaOrientacao.RESPONDIDA.value,
     }
 
 
@@ -247,7 +252,8 @@ def executar(
 
         dados = service.consultar(sessao_id=SESSAO, texto=pergunta)
         confirmado = False
-        aceite = {'respondido': False, 'codigo': None}
+        aceite = {'respondeu': False, 'codigo': None}
+        recusa = {'status': None, 'codigo': None, 'respondeu': False}
 
         if dados.get('status') == StatusConsultaOrientacao.ESCLARECIMENTO.value:
             if confirmar and esperado:
@@ -264,8 +270,11 @@ def executar(
                     consulta = service.obter_consulta(dados['consulta_id'])
                     dados = service.continuar(consulta=consulta, texto=str(indice_esperado))
                     confirmado = True
-            elif simular_aceite and not esperado:
-                aceite = _simular_aceite_indevido(pergunta)
+            elif not esperado:
+                # Pergunta sem processo equivalente: mede os dois caminhos.
+                if simular_aceite:
+                    aceite = _simular_escolha(pergunta, '1')
+                recusa = _simular_escolha(pergunta, 'nenhum')
 
         passos = [passo.get('nome') for passo in (dados.get('evidencias') or {}).get('passos') or []]
         etapa_esperada = caso.get('etapa_esperada')
@@ -292,8 +301,10 @@ def executar(
             'etapa_esperada': etapa_esperada,
             'confirmado': confirmado,
             'abstencao_tipo': abstencao_tipo,
-            'aceite_indevido_respondido': bool(aceite['respondido']),
+            'aceite_indevido_respondido': bool(aceite['respondeu']),
             'aceite_indevido_processo': aceite['codigo'],
+            'recusa_status': recusa['status'],
+            'recusa_manteve_abstencao': (not esperado) and recusa['status'] is not None and not recusa['respondeu'],
             'top1_correto': bool(esperado) and bool(ranking) and ranking[0] == esperado,
             'top3_correto': bool(esperado) and esperado in ranking[:3],
             'etapa_encontrada': bool(etapa_esperada) and etapa_esperada in passos,
@@ -312,7 +323,7 @@ def executar(
             extra = ''
             if confirmado:
                 extra = ' (confirmado)'
-            elif aceite['respondido']:
+            elif aceite['respondeu']:
                 extra = f' (aceite indevido -> {aceite["codigo"]})'
             print(
                 f'{marca}{item["id"]:<4} [{item["conjunto"]:<10}] status={status:<14} '
@@ -366,6 +377,19 @@ def _imprimir_bloco(titulo: str, metricas: dict, *, top: int) -> None:
             '  (b) aceitando a sugestão indevida, viraram resposta errada: '
             f'{abstencao["confirmacoes_que_viraram_resposta"]} de {abstencao["confirmacao"]}'
         )
+        print(
+            '  (b) escolhendo "Nenhum destes", mantiveram a abstenção: '
+            f'{abstencao["confirmacoes_com_nenhum"]} de {abstencao["confirmacao"]}'
+        )
+
+
+def _processos_sem_escopo(codigos: set[str]) -> list[str]:
+    """Processos cuja opção cai no fallback nome + setor (sem objetivo cadastrado)."""
+    return sorted(
+        processo.codigo or processo.nome
+        for processo in Processo.objects.filter(codigo__in=codigos)
+        if not (processo.objetivo or '').strip()
+    )
 
 
 def imprimir_relatorio(saida: dict, *, top: int, origem_corpus: str) -> None:
@@ -393,6 +417,19 @@ def imprimir_relatorio(saida: dict, *, top: int, origem_corpus: str) -> None:
         print('Perguntas ignoradas (processo esperado ausente no banco):')
         for item in saida['perguntas_ignoradas']:
             print(f'  - {item}')
+
+    sem_escopo = saida.get('processos_sem_escopo') or []
+    if sem_escopo:
+        print()
+        print(
+            'Processos sem texto de escopo cadastrado (opção mostrará nome + setor): '
+            f'{len(sem_escopo)}'
+        )
+        for codigo in sem_escopo:
+            print(f'  - {codigo}')
+    else:
+        print()
+        print('Todos os processos avaliados têm texto de escopo cadastrado.')
 
     falhas = [
         item
@@ -525,10 +562,11 @@ def main() -> int:
         simular_aceite=not argumentos.sem_aceite_indevido,
     )
 
+    saida['processos_sem_escopo'] = _processos_sem_escopo(_codigos_avaliacao(casos))
+
     limpar_registros_de_consulta()
 
     imprimir_relatorio(saida, top=argumentos.top, origem_corpus=origem_corpus)
-
     if argumentos.json:
         argumentos.json.parent.mkdir(parents=True, exist_ok=True)
         argumentos.json.write_text(json.dumps(saida, ensure_ascii=False, indent=2), encoding='utf-8')
