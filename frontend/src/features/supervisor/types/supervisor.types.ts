@@ -33,6 +33,8 @@ export interface VersaoBpmnResumo {
   criado_em: string
 }
 
+export type PrioridadeDemanda = 'baixa' | 'media' | 'alta' | 'urgente'
+
 export interface ProcessoSupervisao {
   id: string
   codigo: string | null
@@ -41,13 +43,19 @@ export interface ProcessoSupervisao {
   secretaria: string
   objetivo: string
   status: ProcessoStatusApi
+  prioridade: PrioridadeDemanda
+  prioridade_label: string
+  prazo: string | null
   etapa_atual: number
   versao_atual: string
   submetido_em: string | null
   aprovado_em: string | null
   atualizado_em: string
   criado_em: string
+  criado_por: string
   criado_por_nome: string
+  responsavel?: string | null
+  responsavel_nome?: string
   aprovado_por_nome: string
   publicado_por_nome: string
   publicado_em: string | null

@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAuth } from '@/contexts/AuthContext'
+import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { PAPEL_LABEL } from '@/types/auth'
 import { HomologationQueue } from '../components/HomologationQueue'
 import { RevisionTimeline } from '../components/RevisionTimeline'
@@ -30,6 +31,7 @@ export function SupervisorDashboardPage() {
               <span className="text-xs text-fx-cinza">{user?.email}</span>
             </div>
             {user && <Badge variant="secondary">{PAPEL_LABEL[user.papel]}</Badge>}
+            <NotificationBell />
             <Button variant="outline" size="sm" onClick={logout}>
               Sair
             </Button>

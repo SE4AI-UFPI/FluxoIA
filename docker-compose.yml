@@ -39,6 +39,15 @@ services:
       # Virtual key gerada no LiteLLM (veja o README).
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_PROVIDER: openai_compatible
+      # Links de convite/ativação e envio de e-mail institucional.
+      FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-FluxoIA <nao-responda@fluxoia.pi.gov.br>}
     depends_on:
       db:
         condition: service_healthy

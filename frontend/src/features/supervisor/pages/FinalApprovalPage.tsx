@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/contexts/AuthContext'
+import { ProcessHistoryTimeline } from '@/features/governance/components/ProcessHistoryTimeline'
 import { PAPEL_LABEL } from '@/types/auth'
 import { BPMNReviewPanel } from '../components/BPMNReviewPanel'
 import { RevisionTimeline } from '../components/RevisionTimeline'
@@ -108,11 +109,11 @@ export function FinalApprovalPage() {
               Coordenação
             </p>
             <h1 className="font-serif text-3xl font-semibold leading-tight text-fx-marinho">
-              Aval Final & Publicação
+              Validação Institucional
             </h1>
             <p className="max-w-2xl text-sm text-fx-cinza">
-              Processos já homologados pela supervisão. Seu aval publica o mapeamento e libera o
-              PDF oficial; se algo não estiver certo, devolva à supervisão com uma justificativa.
+              Processos homologados pelos supervisores do seu escopo. Valide a conformidade
+              institucional ou solicite ajustes com justificativa obrigatória.
             </p>
           </div>
           <div className="flex gap-1.5" role="tablist" aria-label="Filtro de processos">
@@ -124,7 +125,7 @@ export function FinalApprovalPage() {
               aria-selected={aba === 'aguardando'}
               onClick={() => setAba('aguardando')}
             >
-              Aguardando aval ({aguardando.length})
+              Aguardando validação ({aguardando.length})
             </Button>
             <Button
               type="button"
@@ -134,7 +135,7 @@ export function FinalApprovalPage() {
               aria-selected={aba === 'publicados'}
               onClick={() => setAba('publicados')}
             >
-              Publicados ({publicados.length})
+              Validados ({publicados.length})
             </Button>
           </div>
         </div>
@@ -156,11 +157,11 @@ export function FinalApprovalPage() {
           onAnalisar={selecionar}
           statusAcionavel="aprovado"
           carregando={carregando}
-          titulo={aba === 'aguardando' ? 'Aguardando seu aval' : 'Processos publicados'}
+              titulo={aba === 'aguardando' ? 'Aguardando sua validação' : 'Processos validados'}
           descricao={
             aba === 'aguardando'
               ? 'Homologados pela supervisão nos setores que você coordena.'
-              : 'Mapeamentos publicados, com PDF oficial disponível.'
+              : 'Mapeamentos validados, com PDF oficial disponível.'
           }
         />
 
@@ -178,7 +179,12 @@ export function FinalApprovalPage() {
             <BPMNReviewPanel processo={selecionado} onFechar={() => setSearchParams({})} />
 
             {selecionado.status === 'aprovado' ? (
-              <DecisaoFinal key={selecionado.id} processo={selecionado} onConcluido={concluir} />
+              <DecisaoFinal
+                key={selecionado.id}
+                processo={selecionado}
+                focoAjustes={searchParams.get('acao') === 'ajustes'}
+                onConcluido={concluir}
+              />
             ) : (
               <Card>
                 <CardHeader className="pb-2">
@@ -212,9 +218,11 @@ export function FinalApprovalPage() {
 
 function DecisaoFinal({
   processo,
+  focoAjustes = false,
   onConcluido,
 }: {
   processo: ProcessoSupervisao
+  focoAjustes?: boolean
   onConcluido: (mensagem: string) => void
 }) {
   const [parecer, setParecer] = React.useState('')
@@ -240,7 +248,7 @@ function DecisaoFinal({
     try {
       if (acao === 'publicar') {
         await publicarProcesso(processo.id, texto)
-        onConcluido(`"${processo.nome}" foi publicado. O PDF oficial já pode ser gerado.`)
+        onConcluido(`"${processo.nome}" foi validado e publicado. O PDF oficial já pode ser gerado.`)
       } else {
         await devolverParaSupervisao(processo.id, texto)
         onConcluido(`"${processo.nome}" voltou para a fila de homologação da supervisão.`)
@@ -256,7 +264,7 @@ function DecisaoFinal({
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="text-base">Aval final</CardTitle>
+        <CardTitle className="text-base">Validação final</CardTitle>
         <p className="text-xs text-fx-cinza">
           Homologado por <strong>{processo.aprovado_por_nome || '—'}</strong> em{' '}
           {formatarData(processo.aprovado_em)}. Sua decisão fica registrada na auditoria.
@@ -272,11 +280,21 @@ function DecisaoFinal({
           </blockquote>
         )}
 
+        <details className="rounded-sm border border-fx-linha bg-white px-3 py-2">
+          <summary className="cursor-pointer text-xs font-semibold text-fx-marinho">
+            Histórico do fluxo de aprovação
+          </summary>
+          <div className="pt-3">
+            <ProcessHistoryTimeline processoId={processo.id} />
+          </div>
+        </details>
+
         <div className="space-y-1.5">
           <Label htmlFor="parecer-coordenador">Parecer do coordenador</Label>
           <textarea
             id="parecer-coordenador"
             value={parecer}
+            autoFocus={focoAjustes}
             onChange={(event) => {
               setParecer(event.target.value)
               setErro(null)
@@ -307,7 +325,7 @@ function DecisaoFinal({
                 ) : (
                   <Stamp className="mr-1.5 h-4 w-4" />
                 )}
-                Confirmar publicação
+                Confirmar validação
               </Button>
               <Button
                 type="button"
@@ -323,7 +341,7 @@ function DecisaoFinal({
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
             <Button type="button" disabled={enviando !== null} onClick={() => setConfirmandoPublicacao(true)}>
               <Stamp className="mr-1.5 h-4 w-4" />
-              Dar aval e publicar
+              Validar Processo
             </Button>
             <Button
               type="button"
@@ -336,7 +354,7 @@ function DecisaoFinal({
               ) : (
                 <Undo2 className="mr-1.5 h-4 w-4" />
               )}
-              Devolver à supervisão
+              Solicitar Ajustes
             </Button>
           </div>
         )}

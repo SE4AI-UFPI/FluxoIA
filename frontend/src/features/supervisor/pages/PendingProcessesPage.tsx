@@ -10,7 +10,7 @@ import { SLAIndicator } from '../components/SLAIndicator'
 
 const STATUS_BADGE: Record<string, { label: string; variant: 'default' | 'secondary' | 'success' | 'warning' | 'outline' }> = {
   aguardando_validacao: { label: 'Aguardando parecer', variant: 'warning' },
-  aprovado: { label: 'Aguardando aval do coordenador', variant: 'success' },
+  aprovado: { label: 'Aguardando validação do coordenador', variant: 'success' },
   publicado: { label: 'Publicado', variant: 'default' },
   ajustes_solicitados: { label: 'Em correção', variant: 'secondary' },
   rejeitado: { label: 'Devolvido', variant: 'outline' },

@@ -15,9 +15,11 @@ from core.models import (
     Processo,
     RevisaoGovernanca,
     StatusProcesso,
+    TipoEventoProcesso,
     User,
     VersaoFluxoBPMN,
 )
+from core.services import historico_service, notificacao_service
 
 RESPOSTAS_PADRAO: dict[str, str] = {
     'trigger': '',
@@ -74,11 +76,37 @@ ETAPA_POR_STATUS = {
 
 
 PARECER_MINIMO_DEVOLUCAO = 15
+# Justificativa obrigatória para solicitar correção/ajustes ao responsável.
+PARECER_MINIMO_CORRECAO = 15
+
+
+def _usuarios_do_setor(*, processo: Processo, papel: str) -> list[User]:
+    """Supervisores/coordenadores ativos que atuam no setor do processo."""
+    candidatos = User.objects.filter(papel=papel, is_active=True)
+    return [
+        usuario
+        for usuario in candidatos
+        if processo.setor in _setores_escopo(usuario)
+    ]
+
+
+def _responsavel_do_processo(processo: Processo) -> User | None:
+    return processo.responsavel or processo.criado_por
+
+
+def setores_do_usuario(usuario: User) -> set[str]:
+    """Setores em que o usuário atua (usado para atribuição e filtros)."""
+    return _setores_escopo(usuario)
 
 
 def _require_process_owner_or_admin(*, processo: Processo, usuario: User) -> None:
-    if usuario.papel != PapelUsuario.ADMIN and processo.criado_por_id != usuario.id:
-        raise PermissionDenied('Apenas o criador do processo ou um administrador pode alterá-lo.')
+    if usuario.papel == PapelUsuario.ADMIN:
+        return
+    if usuario.pk in {processo.criado_por_id, processo.responsavel_id}:
+        return
+    raise PermissionDenied(
+        'Apenas o responsável pelo mapeamento ou um administrador pode alterá-lo.'
+    )
 
 
 def _setores_escopo(usuario: User) -> set[str]:
@@ -118,7 +146,9 @@ def listar_processos(
     busca: str | None = None,
 ) -> QuerySet[Processo]:
     """Lista processos aplicando regras de visibilidade RBAC e filtros."""
-    qs = Processo.objects.select_related('criado_por', 'aprovado_por', 'publicado_por', 'entrevista').prefetch_related(
+    qs = Processo.objects.select_related(
+        'criado_por', 'responsavel', 'aprovado_por', 'publicado_por', 'entrevista',
+    ).prefetch_related(
         'versoes_bpmn__gerado_por',
         'feedbacks_ia__autor',
         'revisoes_governanca__revisor',
@@ -134,7 +164,7 @@ def listar_processos(
             filtro_governanca |= Q(setor__in=setores_escopo)
         qs = qs.filter(filtro_governanca)
     else:
-        filtro_usuario = Q(criado_por=usuario)
+        filtro_usuario = Q(criado_por=usuario) | Q(responsavel=usuario)
         if usuario.setor:
             filtro_usuario |= Q(setor=usuario.setor)
         qs = qs.filter(filtro_usuario)
@@ -156,10 +186,14 @@ def criar_processo(*, usuario: User, dados: dict) -> Processo:
     """Cria um Processo com código institucional e inicializa sua EntrevistaProcesso."""
     dados_limpos = dict(dados)
     dados_entrevista = dados_limpos.pop('entrevista', None) or {}
+    responsavel = dados_limpos.pop('responsavel', None)
+
+    _validar_atribuicao(usuario=usuario, responsavel=responsavel)
 
     secretaria = dados_limpos.get('secretaria') or usuario.secretaria or ''
     dados_limpos['secretaria'] = secretaria
     dados_limpos.setdefault('codigo', gerar_codigo_processo(dados_limpos['setor']))
+    dados_limpos['responsavel'] = responsavel
 
     processo = Processo.objects.create(criado_por=usuario, **dados_limpos)
 
@@ -172,7 +206,40 @@ def criar_processo(*, usuario: User, dados: dict) -> Processo:
         pergunta_atual_idx=pergunta_idx,
         respostas=respostas_iniciais,
     )
+
+    historico_service.registrar_criacao(processo=processo, autor=usuario, atribuido=responsavel)
+    if responsavel is not None:
+        notificacao_service.notificar(
+            destinatario=responsavel,
+            titulo='Nova demanda atribuída a você',
+            mensagem=(
+                f'{usuario.nome} atribuiu a você o mapeamento do processo '
+                f'"{processo.nome}" ({processo.setor}).'
+            ),
+            processo=processo,
+        )
+
     return processo
+
+
+def _validar_atribuicao(*, usuario: User, responsavel: User | None) -> None:
+    """Somente supervisores/coordenadores atribuem demanda, e dentro do seu escopo."""
+    if responsavel is None:
+        return
+    if usuario.papel not in (
+        PapelUsuario.SUPERVISOR,
+        PapelUsuario.COORDENADOR,
+        PapelUsuario.ADMIN,
+    ):
+        raise PermissionDenied('Apenas supervisores ou coordenadores podem atribuir responsável.')
+    if responsavel.papel == PapelUsuario.ADMIN:
+        raise ValidationError({'responsavel': 'Administradores não executam mapeamentos.'})
+    if usuario.papel == PapelUsuario.SUPERVISOR:
+        setores = _setores_escopo(usuario)
+        if setores and responsavel.setor not in setores:
+            raise ValidationError(
+                {'responsavel': 'O responsável deve pertencer aos setores que você supervisiona.'}
+            )
 
 
 @transaction.atomic
@@ -200,6 +267,8 @@ def atualizar_processo(*, processo: Processo, dados: dict, usuario: User) -> Pro
     for campo, valor in dados_limpos.items():
         setattr(processo, campo, valor)
     processo.save()
+
+    _registrar_alteracao(processo=processo, usuario=usuario, campos=dados_limpos)
 
     if dados_entrevista is not None:
         respostas_base = obter_respostas_iniciais()
@@ -326,6 +395,23 @@ def submeter_processo(*, processo: Processo, usuario: User, dados_feedback: dict
     processo.submetido_em = timezone.now()
     processo.save()
 
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.ENVIO,
+        descricao=f'Mapeamento concluído e enviado para homologação da supervisão por {usuario.nome}.',
+        autor=usuario,
+        metadados={'versao_bpmn': processo.versao_atual},
+    )
+    notificacao_service.notificar_varios(
+        destinatarios=_usuarios_do_setor(processo=processo, papel=PapelUsuario.SUPERVISOR),
+        titulo='Processo aguardando homologação',
+        mensagem=(
+            f'O processo "{processo.nome}" ({processo.setor}) foi enviado por {usuario.nome} '
+            'e aguarda sua homologação.'
+        ),
+        processo=processo,
+    )
+
     return processo
 
 
@@ -336,10 +422,11 @@ def revisar_processo_governanca(
     revisor: User,
     dados_revisao: dict,
 ) -> RevisaoGovernanca:
-    """Registra a homologação técnica do supervisor/admin (1ª etapa da governança).
+    """Registra a homologação técnica do supervisor (1ª etapa da governança).
 
-    Aprovar aqui não publica: o processo fica homologado e aguarda o aval final
-    do coordenador (`publicar_processo`).
+    Homologar não valida: o processo segue automaticamente para a validação do
+    coordenador. Solicitar correção exige justificativa e devolve a edição ao
+    responsável pelo mapeamento.
     """
     if revisor.papel not in (PapelUsuario.SUPERVISOR, PapelUsuario.ADMIN):
         raise PermissionDenied('Apenas supervisores ou administradores podem revisar processos.')
@@ -351,8 +438,20 @@ def revisar_processo_governanca(
     if processo.status != StatusProcesso.AGUARDANDO_VALIDACAO:
         raise ValidationError({'status': 'Somente processos aguardando validação podem ser revisados.'})
 
-    ultima_versao = processo.versoes_bpmn.order_by('-criado_em').first()
     decisao = dados_revisao['decisao']
+    parecer = (dados_revisao.get('parecer') or '').strip()
+
+    if decisao == DecisaoGovernanca.AJUSTES_SOLICITADOS and len(parecer) < PARECER_MINIMO_CORRECAO:
+        raise ValidationError(
+            {
+                'parecer': (
+                    'Descreva o que deve ser corrigido '
+                    f'(mínimo de {PARECER_MINIMO_CORRECAO} caracteres).'
+                )
+            }
+        )
+
+    ultima_versao = processo.versoes_bpmn.order_by('-criado_em').first()
 
     revisao = RevisaoGovernanca.objects.create(
         processo=processo,
@@ -360,23 +459,111 @@ def revisar_processo_governanca(
         revisor=revisor,
         etapa=EtapaGovernanca.SUPERVISAO,
         decisao=decisao,
-        parecer=dados_revisao.get('parecer') or '',
+        parecer=parecer,
     )
 
     if decisao == DecisaoGovernanca.APROVADO:
-        processo.status = StatusProcesso.APROVADO
-        processo.aprovado_por = revisor
-        processo.aprovado_em = timezone.now()
+        _homologar(processo=processo, revisor=revisor, parecer=parecer)
     elif decisao == DecisaoGovernanca.AJUSTES_SOLICITADOS:
-        processo.status = StatusProcesso.AJUSTES_SOLICITADOS
+        _solicitar_correcao(processo=processo, revisor=revisor, parecer=parecer)
     elif decisao == DecisaoGovernanca.REJEITADO:
         processo.status = StatusProcesso.RASCUNHO
         processo.etapa_atual = 1
         processo.aprovado_por = None
         processo.aprovado_em = None
+        processo.save()
+        historico_service.registrar(
+            processo=processo,
+            tipo=TipoEventoProcesso.CORRECAO,
+            descricao=f'Processo devolvido para refazer por {revisor.nome}.',
+            autor=revisor,
+            metadados={'parecer': parecer},
+        )
+        _notificar_responsavel(
+            processo=processo,
+            titulo='Processo devolvido para refazer',
+            mensagem=f'"{processo.nome}" foi devolvido para refazer por {revisor.nome}. {parecer}',
+        )
 
-    processo.save()
     return revisao
+
+
+def _homologar(*, processo: Processo, revisor: User, parecer: str) -> None:
+    processo.status = StatusProcesso.APROVADO
+    processo.aprovado_por = revisor
+    processo.aprovado_em = timezone.now()
+    processo.save()
+
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.HOMOLOGACAO,
+        descricao=f'Processo homologado por {revisor.nome} e encaminhado ao coordenador.',
+        autor=revisor,
+        metadados={'parecer': parecer},
+    )
+    notificacao_service.notificar_varios(
+        destinatarios=_usuarios_do_setor(processo=processo, papel=PapelUsuario.COORDENADOR),
+        titulo='Processo homologado aguardando validação',
+        mensagem=(
+            f'O supervisor {revisor.nome} homologou o processo "{processo.nome}" '
+            f'({processo.setor}). Ele aguarda sua validação.'
+        ),
+        processo=processo,
+    )
+
+
+def _solicitar_correcao(*, processo: Processo, revisor: User, parecer: str) -> None:
+    processo.status = StatusProcesso.AJUSTES_SOLICITADOS
+    processo.aprovado_por = None
+    processo.aprovado_em = None
+    processo.save()
+
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.CORRECAO,
+        descricao=f'Correção solicitada por {revisor.nome}.',
+        autor=revisor,
+        metadados={'parecer': parecer},
+    )
+    _notificar_responsavel(
+        processo=processo,
+        titulo='Correção solicitada no seu processo',
+        mensagem=(
+            f'O supervisor {revisor.nome} solicitou correções no processo '
+            f'"{processo.nome}". Justificativa: {parecer}'
+        ),
+    )
+
+
+def _notificar_responsavel(*, processo: Processo, titulo: str, mensagem: str) -> None:
+    responsavel = _responsavel_do_processo(processo)
+    if responsavel is None:
+        return
+    notificacao_service.notificar(
+        destinatario=responsavel,
+        titulo=titulo,
+        mensagem=mensagem,
+        processo=processo,
+    )
+
+
+def _registrar_alteracao(*, processo: Processo, usuario: User, campos: dict) -> None:
+    """Registra no histórico apenas edições de conteúdo do mapeamento."""
+    relevantes = {
+        campo: valor
+        for campo, valor in campos.items()
+        if campo in {'nome', 'objetivo', 'descricao', 'legislacao', 'setor', 'status', 'etapa_atual'}
+    }
+    if not relevantes:
+        return
+
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.ALTERACAO,
+        descricao=f'Alteração realizada por {usuario.nome}.',
+        autor=usuario,
+        metadados={'campos': list(relevantes.keys())},
+    )
 
 
 def _require_coordenador_ou_admin(*, processo: Processo, usuario: User, acao: str) -> None:
@@ -411,6 +598,20 @@ def publicar_processo(*, processo: Processo, usuario: User, parecer: str = '') -
     processo.publicado_por = usuario
     processo.publicado_em = timezone.now()
     processo.save(update_fields=['status', 'publicado_por', 'publicado_em', 'atualizado_em'])
+
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.VALIDACAO,
+        descricao=f'Processo validado pelo coordenador {usuario.nome}.',
+        autor=usuario,
+        metadados={'parecer': parecer},
+    )
+    notificacao_service.notificar_varios(
+        destinatarios=_interessados_no_processo(processo),
+        titulo='Processo validado',
+        mensagem=f'O coordenador {usuario.nome} validou o processo "{processo.nome}".',
+        processo=processo,
+    )
     return processo
 
 
@@ -438,7 +639,33 @@ def devolver_para_supervisao(*, processo: Processo, usuario: User, parecer: str)
     processo.aprovado_por = None
     processo.aprovado_em = None
     processo.save(update_fields=['status', 'aprovado_por', 'aprovado_em', 'atualizado_em'])
+
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.CORRECAO,
+        descricao=f'Ajustes solicitados pelo coordenador {usuario.nome}; processo devolvido à supervisão.',
+        autor=usuario,
+        metadados={'parecer': parecer, 'etapa': EtapaGovernanca.COORDENACAO},
+    )
+    notificacao_service.notificar_varios(
+        destinatarios=[
+            *_usuarios_do_setor(processo=processo, papel=PapelUsuario.SUPERVISOR),
+            *([_responsavel_do_processo(processo)] if _responsavel_do_processo(processo) else []),
+        ],
+        titulo='Ajustes solicitados pelo coordenador',
+        mensagem=(
+            f'O coordenador {usuario.nome} solicitou ajustes no processo "{processo.nome}". '
+            f'Justificativa: {parecer}'
+        ),
+        processo=processo,
+    )
     return processo
+
+
+def _interessados_no_processo(processo: Processo) -> list[User]:
+    """Supervisor que homologou e responsável pelo mapeamento."""
+    interessados = [processo.aprovado_por, _responsavel_do_processo(processo), processo.criado_por]
+    return [usuario for usuario in interessados if usuario is not None]
 
 
 @transaction.atomic
@@ -463,4 +690,12 @@ def excluir_processo(
     )
     processo.status = StatusProcesso.EXCLUIDO
     processo.save(update_fields=['status', 'atualizado_em'])
+
+    historico_service.registrar(
+        processo=processo,
+        tipo=TipoEventoProcesso.EXCLUSAO,
+        descricao=f'Processo excluído por {usuario.nome}.',
+        autor=usuario,
+        metadados={'motivo': motivo.strip()},
+    )
     return exclusao

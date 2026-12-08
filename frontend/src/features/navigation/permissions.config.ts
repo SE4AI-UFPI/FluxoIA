@@ -2,17 +2,12 @@ import type { PapelUsuario } from '@/types/auth'
 import type { MenuPermission, NavigationUser } from './navigation.types'
 
 const PERMISSIONS_BY_ROLE: Record<PapelUsuario, MenuPermission[]> = {
-  admin: [
-    'dashboard:view',
-    'processes:view',
-    'governance:validate',
-    'governance:publish',
-    'indicators:view',
-    'reports:view',
-    'users:manage',
-  ],
+  // O perfil administrativo atua na gestão de acessos e usuários.
+  // Mapeamento, governança e indicadores são funções operacionais/gerenciais.
+  admin: ['users:manage'],
   supervisor: [
     'dashboard:view',
+    'demands:create',
     'processes:view',
     'governance:validate',
     'indicators:view',
@@ -20,7 +15,6 @@ const PERMISSIONS_BY_ROLE: Record<PapelUsuario, MenuPermission[]> = {
   ],
   coordenador: [
     'dashboard:view',
-    'processes:create',
     'processes:view',
     'governance:publish',
     'indicators:view',
