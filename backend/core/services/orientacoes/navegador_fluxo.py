@@ -109,30 +109,32 @@ def sugerir_etapa_atual(estrutura: dict[str, Any], pergunta: str) -> str:
     Sugere em qual etapa o colaborador está, para o painel "Você está aqui".
 
     Heurística determinística: a etapa cujo nome melhor casa com os termos da
-    pergunta. Sem correspondência, devolve a primeira etapa (o início do fluxo).
+    pergunta. Sem correspondência, devolve string vazia — nesse caso a interface
+    mostra o fluxo sem destaque, em vez de destacar a etapa 1 (o que daria a
+    entender, erradamente, que o colaborador está no início).
     """
     passos = passos_na_ordem(estrutura)
     if not passos:
         return ''
 
     tokens_pergunta = set(tokenizar(pergunta))
-    if tokens_pergunta:
-        melhor_nome = ''
-        melhor_score = 0.0
-        for passo in passos:
-            tokens_etapa = set(tokenizar(passo.get('nome') or ''))
-            if not tokens_etapa:
-                continue
-            interseccao = tokens_pergunta & tokens_etapa
-            if not interseccao:
-                continue
-            score = len(interseccao) / len(tokens_etapa)
-            if score > melhor_score:
-                melhor_nome, melhor_score = passo['nome'], score
-        if melhor_nome and melhor_score >= 0.34:
-            return melhor_nome
+    if not tokens_pergunta:
+        return ''
 
-    return passos[0]['nome']
+    melhor_nome = ''
+    melhor_score = 0.0
+    for passo in passos:
+        tokens_etapa = set(tokenizar(passo.get('nome') or ''))
+        if not tokens_etapa:
+            continue
+        interseccao = tokens_pergunta & tokens_etapa
+        if not interseccao:
+            continue
+        score = len(interseccao) / len(tokens_etapa)
+        if score > melhor_score:
+            melhor_nome, melhor_score = passo['nome'], score
+
+    return melhor_nome if melhor_score >= 0.34 else ''
 
 
 def listar(valor: Any) -> list[str]:

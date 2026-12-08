@@ -41,10 +41,11 @@ describe('Painel "Você está aqui"', () => {
     expect(itens[2].textContent).toContain('Analisar mérito')
   })
 
-  it('explica quando não há etapa correspondente', () => {
+  it('mostra o fluxo sem destaque quando não identifica a etapa', () => {
     const { container } = render(<PainelVoceEstaAqui passos={PASSOS} />)
 
     expect(container.querySelectorAll('[aria-current="step"]')).toHaveLength(0)
-    expect(screen.getByText(/não foi possível identificar a etapa/i)).toBeTruthy()
+    expect(screen.queryByText(/etapa atual/i)).toBeNull()
+    expect(screen.getByText(/não consegui identificar em que etapa você está/i)).toBeTruthy()
   })
 })

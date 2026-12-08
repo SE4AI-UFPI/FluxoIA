@@ -36,7 +36,7 @@ export const ORIENTACOES_TEXTS = {
     titulo: 'Você está aqui',
     descricao: 'Etapas do processo publicado, na ordem. A etapa destacada é a que corresponde à sua dúvida.',
     marcador: 'etapa atual',
-    semEtapa: 'Não foi possível identificar a etapa pela sua mensagem — o fluxo começa na etapa 1.',
+    semEtapa: 'Não consegui identificar em que etapa você está.',
   },
   fontes: {
     titulo: 'Base oficial',

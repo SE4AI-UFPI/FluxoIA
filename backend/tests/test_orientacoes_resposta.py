@@ -45,10 +45,11 @@ class TestNavegadorFluxo:
 
         assert evidencias['etapa_atual'] == 'Conferir documentação'
 
-    def test_etapa_atual_cai_na_primeira_etapa_sem_correspondencia(self):
+    def test_etapa_atual_fica_vazia_sem_correspondencia(self):
         evidencias = montar_evidencias(ESTRUTURA_PROTOCOLO, 'bom dia, preciso de ajuda')
 
-        assert evidencias['etapa_atual'] == 'Receber solicitação do cidadão'
+        # Sem correspondência a interface mostra o fluxo sem destaque — nunca a etapa 1.
+        assert evidencias['etapa_atual'] == ''
 
     def test_tarefas_desconectadas_ainda_aparecem(self):
         estrutura = {            'elementos': [

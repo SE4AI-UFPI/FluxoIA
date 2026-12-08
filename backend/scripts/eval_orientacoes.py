@@ -3,12 +3,15 @@ Avaliação do assistente de Orientações.
 
 Dois modos de corpus:
 
-* **fixtures** (padrão): cria/publica os processos do arquivo de casos em
-  ``--fixtures`` e avalia sobre eles. O arquivo é editável — substitua o array
-  ``perguntas`` pelas perguntas reais coletadas com a equipe.
-* **banco real** (``--corpus-db``): não cria nada; usa os processos já
-  publicados/indexados no banco configurado. As perguntas continuam vindo do
-  arquivo de casos e devem apontar para o ``codigo`` real de cada processo.
+* **fixtures** (padrão): cria/publica os processos do arquivo de casos **dentro
+  de uma transação descartada** — nada é persistido no banco configurado. O
+  arquivo é editável: substitua o array ``perguntas`` pelas perguntas reais
+  coletadas com a equipe.
+* **banco real** (``--corpus-db``): não cria processos; usa os que já estão
+  publicados no banco. A leitura é somente leitura e uma eventual reindexação
+  (``--reindexar``) também acontece em transação descartada. As perguntas
+  continuam vindo do arquivo de casos e devem apontar para o ``codigo`` real de
+  cada processo.
 
 Separação calibração × teste
 ----------------------------
@@ -38,7 +41,6 @@ import argparse
 import json
 import os
 import sys
-from collections import Counter
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -50,7 +52,7 @@ import django  # noqa: E402
 django.setup()
 
 from django.conf import settings  # noqa: E402
-from django.db import connection  # noqa: E402
+from django.db import connection, transaction  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
 from core.models import (  # noqa: E402
@@ -58,10 +60,6 @@ from core.models import (  # noqa: E402
     EntrevistaProcesso,
     EtapaGovernanca,
     IndiceOrientacao,
-    OrientacaoConsulta,
-    OrientacaoFeedback,
-    OrientacaoMensagem,
-    OrientacaoNaoEncontrada,
     PapelUsuario,
     Processo,
     RevisaoGovernanca,
@@ -74,6 +72,9 @@ from core.services.orientacoes import identificador, indexador, service  # noqa:
 CAMINHO_PADRAO = BASE_DIR / 'tests' / 'fixtures' / 'orientacoes_casos.json'
 EMAIL_AVALIADOR = 'avaliacao.orientacoes@fluxoia.local'
 SESSAO = 'avaliacao-orientacoes'
+#: Marcadores de banco de desenvolvimento/teste (nome do arquivo ou da base).
+MARCADORES_BANCO_SEGURO = ('test', 'dev', 'eval', 'sqlite', 'local')
+OVERRIDE_PRODUCAO = 'ORIENTACOES_EVAL_PERMITIR_PRODUCAO'
 
 
 def carregar_casos(caminho: Path) -> dict:
@@ -96,14 +97,18 @@ def _usuario_avaliador():
     return usuario
 
 
-def preparar_corpus(casos: dict, *, limpar: bool) -> list[Processo]:
-    """Cria/atualiza os processos de avaliação e os publica (modo fixtures)."""
+def preparar_corpus(casos: dict) -> list[Processo]:
+    """
+    Cria/publica os processos de avaliação.
+
+    Deve ser chamado **dentro** da transação descartada do `main()`: nada disso
+    pode sobreviver no banco configurado.
+    """
     avaliador = _usuario_avaliador()
     codigos = [processo['codigo'] for processo in casos['processos']]
 
-    if limpar:
-        IndiceOrientacao.objects.filter(processo__codigo__in=codigos).delete()
-        Processo.objects.filter(codigo__in=codigos).delete()
+    IndiceOrientacao.objects.filter(processo__codigo__in=codigos).delete()
+    Processo.objects.filter(codigo__in=codigos).delete()
 
     criados: list[Processo] = []
     for definicao in casos['processos']:
@@ -157,6 +162,38 @@ def preparar_corpus(casos: dict, *, limpar: bool) -> list[Processo]:
 
 def _codigos_avaliacao(casos: dict) -> set[str]:
     return {processo['codigo'] for processo in casos['processos']}
+
+
+def _nome_do_banco() -> str:
+    nome = connection.settings_dict.get('NAME') or ''
+    return Path(str(nome)).name.lower()
+
+
+def _banco_parece_seguro() -> bool:
+    nome = _nome_do_banco()
+    return any(marcador in nome for marcador in MARCADORES_BANCO_SEGURO)
+
+
+def _bloqueio_por_ambiente() -> str:
+    """
+    Impede que o corpus sintético seja criado num banco de produção.
+
+    Mesmo com rollback, recusar cedo evita surpresa (por exemplo, se o rollback
+    falhar por causa de um DDL implícito) e deixa a intenção explícita.
+    """
+    if getattr(settings, 'DEBUG', False):
+        return ''
+    if _banco_parece_seguro():
+        return ''
+    if os.getenv(OVERRIDE_PRODUCAO, '').strip() == '1':
+        return ''
+
+    return (
+        'Recusado: o modo com fixtures sintéticas criaria processos no banco '
+        f'"{_nome_do_banco()}" com DEBUG=False. Use --corpus-db (somente leitura), '
+        f'rode com DEBUG=True, use um banco de dev/teste ou defina {OVERRIDE_PRODUCAO}=1 '
+        'se realmente for um ambiente descartável.'
+    )
 
 
 def _avaliar_conjunto(resultados: list[dict]) -> dict:
@@ -338,6 +375,7 @@ def executar(
     return {
         'configuracao': {
             'banco': connection.vendor,
+            'nome_banco': _nome_do_banco(),
             'llm_habilitado': bool(getattr(settings, 'ORIENTACOES_USAR_LLM', False)),
             'limiar_confianca': getattr(settings, 'ORIENTACOES_LIMIAR_CONFIANCA', None),
             'limiar_confirmacao': getattr(settings, 'ORIENTACOES_LIMIAR_CONFIRMACAO', None),
@@ -399,8 +437,9 @@ def imprimir_relatorio(saida: dict, *, top: int, origem_corpus: str) -> None:
     print('=' * 74)
     print('Avaliação do assistente de Orientações')
     print('=' * 74)
-    print(f'banco: {configuracao["banco"]}')
+    print(f'banco: {configuracao["banco"]} ({configuracao["nome_banco"]})')
     print(f'corpus: {origem_corpus}')
+    print('persistência: execução em transação descartada (nada foi gravado)')
     print(f'LLM habilitado: {configuracao["llm_habilitado"]}')
     print(
         f'limiares: confiança={configuracao["limiar_confianca"]} '
@@ -456,13 +495,46 @@ def imprimir_relatorio(saida: dict, *, top: int, origem_corpus: str) -> None:
     )
 
 
-def limpar_registros_de_consulta() -> None:
-    """Remove as consultas criadas pela própria avaliação (não mexe no corpus)."""
-    consultas = OrientacaoConsulta.objects.filter(sessao_id__startswith=SESSAO)
-    OrientacaoMensagem.objects.filter(consulta__in=consultas).delete()
-    OrientacaoFeedback.objects.filter(consulta__in=consultas).delete()
-    OrientacaoNaoEncontrada.objects.filter(consulta__in=consultas).delete()
-    consultas.delete()
+def _executar_avaliacao(argumentos, casos: dict) -> tuple[dict, str] | str:
+    """
+    Executa tudo que escreve no banco. Sempre chamado dentro da transação
+    descartada. Devolve ``(saida, origem_corpus)`` ou uma mensagem de erro.
+    """
+    if not argumentos.sem_sinonimos:
+        # O vocabulário de sinônimos faz parte do produto: a avaliação deve rodar
+        # com ele carregado, igual à instalação real.
+        from django.core.management import call_command
+
+        call_command('seed_sinonimos_orientacoes', stdout=open(os.devnull, 'w'))
+
+    if argumentos.reindexar:
+        resumo = indexador.reindexar()
+        print(f'[índice reconstruído na transação descartada] {resumo["indexados"]} processo(s).')
+
+    if argumentos.corpus_db:
+        total_indices = IndiceOrientacao.objects.count()
+        if total_indices == 0:
+            return (
+                '[erro] Nenhum processo indexado. Rode `python backend/manage.py reindexar_orientacoes` '
+                'ou repita com --reindexar.'
+            )
+        origem_corpus = f'banco ({total_indices} processo(s) publicado(s) indexado(s))'
+        isolado = False
+    else:
+        preparar_corpus(casos)
+        origem_corpus = f'sintético ({len(casos["processos"])} processo(s) do arquivo de casos)'
+        isolado = not argumentos.corpus_real
+
+    saida = executar(
+        casos,
+        top=argumentos.top,
+        isolado=isolado,
+        verboso=argumentos.verboso,
+        confirmar=not argumentos.sem_confirmar,
+        simular_aceite=not argumentos.sem_aceite_indevido,
+    )
+    saida['processos_sem_escopo'] = _processos_sem_escopo(_codigos_avaliacao(casos))
+    return saida, origem_corpus
 
 
 def main() -> int:
@@ -478,14 +550,13 @@ def main() -> int:
     parser.add_argument(
         '--reindexar',
         action='store_true',
-        help='Reconstrói o índice dos processos publicados antes de avaliar (útil com --corpus-db).',
+        help='Reconstrói o índice antes de avaliar (descartado ao final; útil com --corpus-db).',
     )
     parser.add_argument(
         '--corpus-real',
         action='store_true',
         help='Não restringe os candidatos ao corpus de avaliação (usa todos os publicados).',
     )
-    parser.add_argument('--manter-dados', action='store_true', help='Não recria o corpus de avaliação.')
     parser.add_argument(
         '--sem-sinonimos',
         action='store_true',
@@ -501,7 +572,7 @@ def main() -> int:
     parser.add_argument(
         '--sem-aceite-indevido',
         action='store_true',
-        help='Não simula o cidadão aceitando a sugestão em perguntas sem processo esperado.',
+        help='Não simula o colaborador aceitando a sugestão em perguntas sem processo esperado.',
     )
     parser.add_argument(
         '--falhar-abaixo',
@@ -522,51 +593,27 @@ def main() -> int:
             file=sys.stderr,
         )
 
+    if not argumentos.corpus_db:
+        bloqueio = _bloqueio_por_ambiente()
+        if bloqueio:
+            print(bloqueio, file=sys.stderr)
+            return 2
+
     casos = carregar_casos(argumentos.fixtures)
 
-    if not argumentos.sem_sinonimos:
-        # O vocabulário de sinônimos faz parte do produto: a avaliação deve rodar
-        # com ele carregado, igual à instalação real.
-        from django.core.management import call_command
+    # Tudo que escreve no banco acontece nesta transação e é descartado no final.
+    with transaction.atomic():
+        resultado = _executar_avaliacao(argumentos, casos)
+        transaction.set_rollback(True)
 
-        call_command('seed_sinonimos_orientacoes', stdout=open(os.devnull, 'w'))
+    if isinstance(resultado, str):
+        print(resultado, file=sys.stderr)
+        return 2
 
-    if argumentos.reindexar:
-        resumo = indexador.reindexar()
-        print(f'[índice reconstruído] {resumo["indexados"]} processo(s) indexado(s).')
-
-    if argumentos.corpus_db:
-        total_indices = IndiceOrientacao.objects.count()
-        if total_indices == 0:
-            print(
-                '[erro] Nenhum processo indexado. Rode `python backend/manage.py reindexar_orientacoes` '
-                'ou repita com --reindexar.',
-                file=sys.stderr,
-            )
-            return 2
-        origem_corpus = f'banco ({total_indices} processo(s) publicado(s) indexado(s))'
-        isolado = False
-    else:
-        preparar_corpus(casos, limpar=not argumentos.manter_dados)
-        origem_corpus = f'sintético ({len(casos["processos"])} processo(s) do arquivo de casos)'
-        isolado = not argumentos.corpus_real
-
-    limpar_registros_de_consulta()
-
-    saida = executar(
-        casos,
-        top=argumentos.top,
-        isolado=isolado,
-        verboso=argumentos.verboso,
-        confirmar=not argumentos.sem_confirmar,
-        simular_aceite=not argumentos.sem_aceite_indevido,
-    )
-
-    saida['processos_sem_escopo'] = _processos_sem_escopo(_codigos_avaliacao(casos))
-
-    limpar_registros_de_consulta()
+    saida, origem_corpus = resultado
 
     imprimir_relatorio(saida, top=argumentos.top, origem_corpus=origem_corpus)
+
     if argumentos.json:
         argumentos.json.parent.mkdir(parents=True, exist_ok=True)
         argumentos.json.write_text(json.dumps(saida, ensure_ascii=False, indent=2), encoding='utf-8')
