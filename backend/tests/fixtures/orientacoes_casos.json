@@ -1,7 +1,9 @@
 {
   "_instrucoes": [
     "Arquivo editável: substitua o array 'perguntas' pelas perguntas reais coletadas com a equipe, sem alterar o formato.",
-    "Cada pergunta tem: id, pergunta, processo_esperado (codigo de um processo deste arquivo ou null) e etapa_esperada (nome exato de uma etapa do estrutura_json, ou null).",
+    "Cada pergunta tem: id, conjunto ('calibracao' ou 'teste'), pergunta, processo_esperado (codigo de um processo deste arquivo ou null) e etapa_esperada (nome exato de uma etapa do estrutura_json, ou null).",
+    "Regra de ouro: limiares (ORIENTACOES_LIMIAR_CONFIANCA / ORIENTACOES_LIMIAR_CONFIRMACAO) só podem ser ajustados olhando o conjunto 'calibracao'. O conjunto 'teste' existe para medir generalização.",
+    "Ao coletar perguntas reais, use a proporção aproximada de 1 pergunta de calibração para cada 2 de teste, e NUNCA mova uma pergunta de 'teste' para 'calibracao' depois de ver o resultado.",
     "Use processo_esperado = null para casos em que NÃO existe processo publicado equivalente: o esperado é que o assistente se abstenha (não responda com um processo errado).",
     "O campo 'observacao' é livre e não entra nas métricas.",
     "Enquanto o texto das perguntas for provisório, mantenha 'origem': 'sintetica'; ao trocar por perguntas reais use 'origem': 'coletada'."
@@ -23,41 +25,141 @@
           "legenda": "Fluxo de autorização de uso de via pública para eventos.",
           "observacoes_prazo": "Prazo de 15 dias úteis contados do protocolo completo.",
           "informacoes_gerais": "O pedido deve ser feito com no mínimo 30 dias de antecedência do evento.",
-          "sistemas": ["Sistema de Licenciamento de Eventos"],
+          "sistemas": [
+            "Sistema de Licenciamento de Eventos"
+          ],
           "documentacao": [
             "Requerimento de autorização de uso de via",
             "Planta de ocupação da via",
             "Anotação de Responsabilidade Técnica (ART)",
             "Comprovante de recolhimento da taxa"
           ],
-          "taxas": ["Taxa de ocupação de via pública"]
+          "taxas": [
+            "Taxa de ocupação de via pública"
+          ]
         },
         "raias": [
-          { "id": "raia_interessado", "nome": "Interessado" },
-          { "id": "raia_licenciamento", "nome": "SDU: Licenciamento" },
-          { "id": "raia_trafego", "nome": "SDU: Trânsito" }
+          {
+            "id": "raia_interessado",
+            "nome": "Interessado"
+          },
+          {
+            "id": "raia_licenciamento",
+            "nome": "SDU: Licenciamento"
+          },
+          {
+            "id": "raia_trafego",
+            "nome": "SDU: Trânsito"
+          }
         ],
         "elementos": [
-          { "id": "inicio", "tipo": "startEvent", "nome": "Início", "raia_id": "raia_interessado" },
-          { "id": "e1", "tipo": "task", "nome": "Protocolar pedido de uso de via pública", "raia_id": "raia_interessado", "origem_entrevista": "onde_protocola" },
-          { "id": "e2", "tipo": "task", "nome": "Verificar documentação do evento", "raia_id": "raia_licenciamento", "origem_entrevista": "documentos" },
-          { "id": "gw1", "tipo": "exclusiveGateway", "nome": "Evento em via pública ou em área privada?", "raia_id": "raia_licenciamento", "origem_entrevista": "decisao_local" },
-          { "id": "e3", "tipo": "task", "nome": "Analisar impacto no trânsito", "raia_id": "raia_trafego", "origem_entrevista": "analise_trafego" },
-          { "id": "e4", "tipo": "task", "nome": "Emitir autorização com condições", "raia_id": "raia_licenciamento" },
-          { "id": "e5", "tipo": "task", "nome": "Dispensar autorização de uso de via", "raia_id": "raia_licenciamento" },
-          { "id": "e6", "tipo": "task", "nome": "Registrar dispensa e orientar o solicitante", "raia_id": "raia_licenciamento" },
-          { "id": "fim", "tipo": "endEvent", "nome": "Fim", "raia_id": "raia_licenciamento" }
+          {
+            "id": "inicio",
+            "tipo": "startEvent",
+            "nome": "Início",
+            "raia_id": "raia_interessado"
+          },
+          {
+            "id": "e1",
+            "tipo": "task",
+            "nome": "Protocolar pedido de uso de via pública",
+            "raia_id": "raia_interessado",
+            "origem_entrevista": "onde_protocola"
+          },
+          {
+            "id": "e2",
+            "tipo": "task",
+            "nome": "Verificar documentação do evento",
+            "raia_id": "raia_licenciamento",
+            "origem_entrevista": "documentos"
+          },
+          {
+            "id": "gw1",
+            "tipo": "exclusiveGateway",
+            "nome": "Evento em via pública ou em área privada?",
+            "raia_id": "raia_licenciamento",
+            "origem_entrevista": "decisao_local"
+          },
+          {
+            "id": "e3",
+            "tipo": "task",
+            "nome": "Analisar impacto no trânsito",
+            "raia_id": "raia_trafego",
+            "origem_entrevista": "analise_trafego"
+          },
+          {
+            "id": "e4",
+            "tipo": "task",
+            "nome": "Emitir autorização com condições",
+            "raia_id": "raia_licenciamento"
+          },
+          {
+            "id": "e5",
+            "tipo": "task",
+            "nome": "Dispensar autorização de uso de via",
+            "raia_id": "raia_licenciamento"
+          },
+          {
+            "id": "e6",
+            "tipo": "task",
+            "nome": "Registrar dispensa e orientar o solicitante",
+            "raia_id": "raia_licenciamento"
+          },
+          {
+            "id": "fim",
+            "tipo": "endEvent",
+            "nome": "Fim",
+            "raia_id": "raia_licenciamento"
+          }
         ],
         "fluxos": [
-          { "id": "f1", "origem": "inicio", "destino": "e1" },
-          { "id": "f2", "origem": "e1", "destino": "e2" },
-          { "id": "f3", "origem": "e2", "destino": "gw1" },
-          { "id": "f4", "origem": "gw1", "destino": "e3", "condicao": "Evento em via pública" },
-          { "id": "f5", "origem": "gw1", "destino": "e5", "condicao": "Evento em área privada" },
-          { "id": "f6", "origem": "e3", "destino": "e4" },
-          { "id": "f7", "origem": "e4", "destino": "fim" },
-          { "id": "f8", "origem": "e5", "destino": "e6" },
-          { "id": "f9", "origem": "e6", "destino": "fim" }
+          {
+            "id": "f1",
+            "origem": "inicio",
+            "destino": "e1"
+          },
+          {
+            "id": "f2",
+            "origem": "e1",
+            "destino": "e2"
+          },
+          {
+            "id": "f3",
+            "origem": "e2",
+            "destino": "gw1"
+          },
+          {
+            "id": "f4",
+            "origem": "gw1",
+            "destino": "e3",
+            "condicao": "Evento em via pública"
+          },
+          {
+            "id": "f5",
+            "origem": "gw1",
+            "destino": "e5",
+            "condicao": "Evento em área privada"
+          },
+          {
+            "id": "f6",
+            "origem": "e3",
+            "destino": "e4"
+          },
+          {
+            "id": "f7",
+            "origem": "e4",
+            "destino": "fim"
+          },
+          {
+            "id": "f8",
+            "origem": "e5",
+            "destino": "e6"
+          },
+          {
+            "id": "f9",
+            "origem": "e6",
+            "destino": "fim"
+          }
         ]
       }
     },
@@ -75,7 +177,9 @@
           "legenda": "Fluxo de interdição de via para obras.",
           "observacoes_prazo": "Prazo de 20 dias úteis para análise do pedido de interdição.",
           "informacoes_gerais": "Obra com duração superior a 7 dias exige plano de desvio de tráfego aprovado.",
-          "sistemas": ["Sistema de Obras e Trânsito"],
+          "sistemas": [
+            "Sistema de Obras e Trânsito"
+          ],
           "documentacao": [
             "Requerimento de interdição",
             "Plano de sinalização e desvio",
@@ -84,24 +188,85 @@
           "taxas": []
         },
         "raias": [
-          { "id": "raia_solicitante", "nome": "Solicitante" },
-          { "id": "raia_trafego", "nome": "SDU: Trânsito" },
-          { "id": "raia_fiscalizacao", "nome": "SDU: Fiscalização" }
+          {
+            "id": "raia_solicitante",
+            "nome": "Solicitante"
+          },
+          {
+            "id": "raia_trafego",
+            "nome": "SDU: Trânsito"
+          },
+          {
+            "id": "raia_fiscalizacao",
+            "nome": "SDU: Fiscalização"
+          }
         ],
         "elementos": [
-          { "id": "inicio", "tipo": "startEvent", "nome": "Início", "raia_id": "raia_solicitante" },
-          { "id": "i1", "tipo": "task", "nome": "Protocolar pedido de interdição", "raia_id": "raia_solicitante", "origem_entrevista": "onde_protocola" },
-          { "id": "i2", "tipo": "task", "nome": "Avaliar plano de desvio de tráfego", "raia_id": "raia_trafego", "origem_entrevista": "analise_trafego" },
-          { "id": "i3", "tipo": "task", "nome": "Emitir autorização de interdição", "raia_id": "raia_trafego" },
-          { "id": "i4", "tipo": "task", "nome": "Fiscalizar cumprimento da sinalização", "raia_id": "raia_fiscalizacao" },
-          { "id": "fim", "tipo": "endEvent", "nome": "Fim", "raia_id": "raia_trafego" }
+          {
+            "id": "inicio",
+            "tipo": "startEvent",
+            "nome": "Início",
+            "raia_id": "raia_solicitante"
+          },
+          {
+            "id": "i1",
+            "tipo": "task",
+            "nome": "Protocolar pedido de interdição",
+            "raia_id": "raia_solicitante",
+            "origem_entrevista": "onde_protocola"
+          },
+          {
+            "id": "i2",
+            "tipo": "task",
+            "nome": "Avaliar plano de desvio de tráfego",
+            "raia_id": "raia_trafego",
+            "origem_entrevista": "analise_trafego"
+          },
+          {
+            "id": "i3",
+            "tipo": "task",
+            "nome": "Emitir autorização de interdição",
+            "raia_id": "raia_trafego"
+          },
+          {
+            "id": "i4",
+            "tipo": "task",
+            "nome": "Fiscalizar cumprimento da sinalização",
+            "raia_id": "raia_fiscalizacao"
+          },
+          {
+            "id": "fim",
+            "tipo": "endEvent",
+            "nome": "Fim",
+            "raia_id": "raia_trafego"
+          }
         ],
         "fluxos": [
-          { "id": "f1", "origem": "inicio", "destino": "i1" },
-          { "id": "f2", "origem": "i1", "destino": "i2" },
-          { "id": "f3", "origem": "i2", "destino": "i3" },
-          { "id": "f4", "origem": "i3", "destino": "i4" },
-          { "id": "f5", "origem": "i4", "destino": "fim" }
+          {
+            "id": "f1",
+            "origem": "inicio",
+            "destino": "i1"
+          },
+          {
+            "id": "f2",
+            "origem": "i1",
+            "destino": "i2"
+          },
+          {
+            "id": "f3",
+            "origem": "i2",
+            "destino": "i3"
+          },
+          {
+            "id": "f4",
+            "origem": "i3",
+            "destino": "i4"
+          },
+          {
+            "id": "f5",
+            "origem": "i4",
+            "destino": "fim"
+          }
         ]
       }
     },
@@ -119,31 +284,87 @@
           "legenda": "Fluxo de licença de demolição.",
           "observacoes_prazo": "Prazo de 30 dias corridos após a vistoria técnica.",
           "informacoes_gerais": "A demolição só pode começar após a emissão do alvará.",
-          "sistemas": ["Sistema de Licenciamento de Obras"],
+          "sistemas": [
+            "Sistema de Licenciamento de Obras"
+          ],
           "documentacao": [
             "Requerimento de licença de demolição",
             "Projeto de demolição assinado por engenheiro",
             "Matrícula atualizada do imóvel"
           ],
-          "taxas": ["Taxa de licença de demolição"]
+          "taxas": [
+            "Taxa de licença de demolição"
+          ]
         },
         "raias": [
-          { "id": "raia_requerente", "nome": "Requerente" },
-          { "id": "raia_licenciamento", "nome": "SDU: Licenciamento" },
-          { "id": "raia_vistoria", "nome": "SDU: Vistoria Técnica" }
+          {
+            "id": "raia_requerente",
+            "nome": "Requerente"
+          },
+          {
+            "id": "raia_licenciamento",
+            "nome": "SDU: Licenciamento"
+          },
+          {
+            "id": "raia_vistoria",
+            "nome": "SDU: Vistoria Técnica"
+          }
         ],
         "elementos": [
-          { "id": "inicio", "tipo": "startEvent", "nome": "Início", "raia_id": "raia_requerente" },
-          { "id": "d1", "tipo": "task", "nome": "Protocolar licença de demolição", "raia_id": "raia_requerente", "origem_entrevista": "onde_protocola" },
-          { "id": "d2", "tipo": "task", "nome": "Vistoria técnica do imóvel", "raia_id": "raia_vistoria", "origem_entrevista": "vistoria" },
-          { "id": "d3", "tipo": "task", "nome": "Emitir alvará de demolição", "raia_id": "raia_licenciamento" },
-          { "id": "fim", "tipo": "endEvent", "nome": "Fim", "raia_id": "raia_licenciamento" }
+          {
+            "id": "inicio",
+            "tipo": "startEvent",
+            "nome": "Início",
+            "raia_id": "raia_requerente"
+          },
+          {
+            "id": "d1",
+            "tipo": "task",
+            "nome": "Protocolar licença de demolição",
+            "raia_id": "raia_requerente",
+            "origem_entrevista": "onde_protocola"
+          },
+          {
+            "id": "d2",
+            "tipo": "task",
+            "nome": "Vistoria técnica do imóvel",
+            "raia_id": "raia_vistoria",
+            "origem_entrevista": "vistoria"
+          },
+          {
+            "id": "d3",
+            "tipo": "task",
+            "nome": "Emitir alvará de demolição",
+            "raia_id": "raia_licenciamento"
+          },
+          {
+            "id": "fim",
+            "tipo": "endEvent",
+            "nome": "Fim",
+            "raia_id": "raia_licenciamento"
+          }
         ],
         "fluxos": [
-          { "id": "f1", "origem": "inicio", "destino": "d1" },
-          { "id": "f2", "origem": "d1", "destino": "d2" },
-          { "id": "f3", "origem": "d2", "destino": "d3" },
-          { "id": "f4", "origem": "d3", "destino": "fim" }
+          {
+            "id": "f1",
+            "origem": "inicio",
+            "destino": "d1"
+          },
+          {
+            "id": "f2",
+            "origem": "d1",
+            "destino": "d2"
+          },
+          {
+            "id": "f3",
+            "origem": "d2",
+            "destino": "d3"
+          },
+          {
+            "id": "f4",
+            "origem": "d3",
+            "destino": "fim"
+          }
         ]
       }
     },
@@ -161,29 +382,82 @@
           "legenda": "Fluxo de certidão de uso do solo.",
           "observacoes_prazo": "Prazo de 10 dias úteis.",
           "informacoes_gerais": "A certidão não substitui o alvará de construção.",
-          "sistemas": ["Sistema de Urbanismo"],
+          "sistemas": [
+            "Sistema de Urbanismo"
+          ],
           "documentacao": [
             "Requerimento de certidão de uso do solo",
             "Croqui de localização do imóvel"
           ],
-          "taxas": ["Taxa de certidão de uso do solo"]
+          "taxas": [
+            "Taxa de certidão de uso do solo"
+          ]
         },
         "raias": [
-          { "id": "raia_cidadao", "nome": "Cidadão" },
-          { "id": "raia_urbanismo", "nome": "SDU: Urbanismo" }
+          {
+            "id": "raia_cidadao",
+            "nome": "Cidadão"
+          },
+          {
+            "id": "raia_urbanismo",
+            "nome": "SDU: Urbanismo"
+          }
         ],
         "elementos": [
-          { "id": "inicio", "tipo": "startEvent", "nome": "Início", "raia_id": "raia_cidadao" },
-          { "id": "s1", "tipo": "task", "nome": "Protocolar consulta de uso do solo", "raia_id": "raia_cidadao", "origem_entrevista": "onde_protocola" },
-          { "id": "s2", "tipo": "task", "nome": "Analisar compatibilidade com o zoneamento", "raia_id": "raia_urbanismo", "origem_entrevista": "analise_zoneamento" },
-          { "id": "s3", "tipo": "task", "nome": "Emitir certidão de uso do solo", "raia_id": "raia_urbanismo" },
-          { "id": "fim", "tipo": "endEvent", "nome": "Fim", "raia_id": "raia_urbanismo" }
+          {
+            "id": "inicio",
+            "tipo": "startEvent",
+            "nome": "Início",
+            "raia_id": "raia_cidadao"
+          },
+          {
+            "id": "s1",
+            "tipo": "task",
+            "nome": "Protocolar consulta de uso do solo",
+            "raia_id": "raia_cidadao",
+            "origem_entrevista": "onde_protocola"
+          },
+          {
+            "id": "s2",
+            "tipo": "task",
+            "nome": "Analisar compatibilidade com o zoneamento",
+            "raia_id": "raia_urbanismo",
+            "origem_entrevista": "analise_zoneamento"
+          },
+          {
+            "id": "s3",
+            "tipo": "task",
+            "nome": "Emitir certidão de uso do solo",
+            "raia_id": "raia_urbanismo"
+          },
+          {
+            "id": "fim",
+            "tipo": "endEvent",
+            "nome": "Fim",
+            "raia_id": "raia_urbanismo"
+          }
         ],
         "fluxos": [
-          { "id": "f1", "origem": "inicio", "destino": "s1" },
-          { "id": "f2", "origem": "s1", "destino": "s2" },
-          { "id": "f3", "origem": "s2", "destino": "s3" },
-          { "id": "f4", "origem": "s3", "destino": "fim" }
+          {
+            "id": "f1",
+            "origem": "inicio",
+            "destino": "s1"
+          },
+          {
+            "id": "f2",
+            "origem": "s1",
+            "destino": "s2"
+          },
+          {
+            "id": "f3",
+            "origem": "s2",
+            "destino": "s3"
+          },
+          {
+            "id": "f4",
+            "origem": "s3",
+            "destino": "fim"
+          }
         ]
       }
     },
@@ -201,29 +475,94 @@
           "legenda": "Fluxo de atendimento de manifestação na Ouvidoria.",
           "observacoes_prazo": "Prazo de 20 dias prorrogável por mais 10 dias.",
           "informacoes_gerais": "A manifestação pode ser anônima, desde que contenha elementos mínimos.",
-          "sistemas": ["Sistema de Ouvidoria"],
-          "documentacao": ["Nenhum documento obrigatório no ato do registro"],
+          "sistemas": [
+            "Sistema de Ouvidoria"
+          ],
+          "documentacao": [
+            "Nenhum documento obrigatório no ato do registro"
+          ],
           "taxas": []
         },
         "raias": [
-          { "id": "raia_cidadao", "nome": "Cidadão" },
-          { "id": "raia_ouvidoria", "nome": "SDU: Ouvidoria Setorial" },
-          { "id": "raia_setor", "nome": "Setor demandado" }
+          {
+            "id": "raia_cidadao",
+            "nome": "Cidadão"
+          },
+          {
+            "id": "raia_ouvidoria",
+            "nome": "SDU: Ouvidoria Setorial"
+          },
+          {
+            "id": "raia_setor",
+            "nome": "Setor demandado"
+          }
         ],
         "elementos": [
-          { "id": "inicio", "tipo": "startEvent", "nome": "Início", "raia_id": "raia_cidadao" },
-          { "id": "o1", "tipo": "task", "nome": "Registrar manifestação no canal de Ouvidoria", "raia_id": "raia_cidadao", "origem_entrevista": "canal_registro" },
-          { "id": "o2", "tipo": "task", "nome": "Classificar o teor da manifestação", "raia_id": "raia_ouvidoria", "origem_entrevista": "classificacao" },
-          { "id": "o3", "tipo": "task", "nome": "Encaminhar ao setor competente", "raia_id": "raia_ouvidoria" },
-          { "id": "o4", "tipo": "task", "nome": "Consolidar resposta ao cidadão", "raia_id": "raia_setor" },
-          { "id": "fim", "tipo": "endEvent", "nome": "Fim", "raia_id": "raia_ouvidoria" }
+          {
+            "id": "inicio",
+            "tipo": "startEvent",
+            "nome": "Início",
+            "raia_id": "raia_cidadao"
+          },
+          {
+            "id": "o1",
+            "tipo": "task",
+            "nome": "Registrar manifestação no canal de Ouvidoria",
+            "raia_id": "raia_cidadao",
+            "origem_entrevista": "canal_registro"
+          },
+          {
+            "id": "o2",
+            "tipo": "task",
+            "nome": "Classificar o teor da manifestação",
+            "raia_id": "raia_ouvidoria",
+            "origem_entrevista": "classificacao"
+          },
+          {
+            "id": "o3",
+            "tipo": "task",
+            "nome": "Encaminhar ao setor competente",
+            "raia_id": "raia_ouvidoria"
+          },
+          {
+            "id": "o4",
+            "tipo": "task",
+            "nome": "Consolidar resposta ao cidadão",
+            "raia_id": "raia_setor"
+          },
+          {
+            "id": "fim",
+            "tipo": "endEvent",
+            "nome": "Fim",
+            "raia_id": "raia_ouvidoria"
+          }
         ],
         "fluxos": [
-          { "id": "f1", "origem": "inicio", "destino": "o1" },
-          { "id": "f2", "origem": "o1", "destino": "o2" },
-          { "id": "f3", "origem": "o2", "destino": "o3" },
-          { "id": "f4", "origem": "o3", "destino": "o4" },
-          { "id": "f5", "origem": "o4", "destino": "fim" }
+          {
+            "id": "f1",
+            "origem": "inicio",
+            "destino": "o1"
+          },
+          {
+            "id": "f2",
+            "origem": "o1",
+            "destino": "o2"
+          },
+          {
+            "id": "f3",
+            "origem": "o2",
+            "destino": "o3"
+          },
+          {
+            "id": "f4",
+            "origem": "o3",
+            "destino": "o4"
+          },
+          {
+            "id": "f5",
+            "origem": "o4",
+            "destino": "fim"
+          }
         ]
       }
     }
@@ -231,6 +570,7 @@
   "perguntas": [
     {
       "id": "q01",
+      "conjunto": "calibracao",
       "pergunta": "Quero fazer um show em uma praça pública, preciso de autorização?",
       "processo_esperado": "EVAL-001",
       "etapa_esperada": "Analisar impacto no trânsito",
@@ -238,6 +578,7 @@
     },
     {
       "id": "q02",
+      "conjunto": "calibracao",
       "pergunta": "Como autorizo um evento em rua fechada no centro?",
       "processo_esperado": "EVAL-001",
       "etapa_esperada": "Protocolar pedido de uso de via pública",
@@ -245,6 +586,7 @@
     },
     {
       "id": "q03",
+      "conjunto": "calibracao",
       "pergunta": "Meu evento será dentro de um condomínio fechado, preciso de autorização de uso de via?",
       "processo_esperado": "EVAL-001",
       "etapa_esperada": "Dispensar autorização de uso de via",
@@ -252,6 +594,7 @@
     },
     {
       "id": "q04",
+      "conjunto": "teste",
       "pergunta": "Quais documentos preciso para usar a via pública para uma feira?",
       "processo_esperado": "EVAL-001",
       "etapa_esperada": "Verificar documentação do evento",
@@ -259,6 +602,7 @@
     },
     {
       "id": "q05",
+      "conjunto": "calibracao",
       "pergunta": "Preciso bloquear a rua para obra de saneamento, como faço?",
       "processo_esperado": "EVAL-002",
       "etapa_esperada": "Protocolar pedido de interdição",
@@ -266,6 +610,7 @@
     },
     {
       "id": "q06",
+      "conjunto": "calibracao",
       "pergunta": "Tem que entregar plano de desvio de tráfego na interdição de via?",
       "processo_esperado": "EVAL-002",
       "etapa_esperada": "Avaliar plano de desvio de tráfego",
@@ -273,6 +618,7 @@
     },
     {
       "id": "q07",
+      "conjunto": "teste",
       "pergunta": "Quanto tempo demora a autorização de interdição de via para obra?",
       "processo_esperado": "EVAL-002",
       "etapa_esperada": "Emitir autorização de interdição",
@@ -280,6 +626,7 @@
     },
     {
       "id": "q08",
+      "conjunto": "calibracao",
       "pergunta": "Quem fiscaliza a sinalização da obra na via interditada?",
       "processo_esperado": "EVAL-002",
       "etapa_esperada": "Fiscalizar cumprimento da sinalização",
@@ -287,6 +634,7 @@
     },
     {
       "id": "q09",
+      "conjunto": "calibracao",
       "pergunta": "Vou demolir uma casa antiga, qual licença preciso tirar?",
       "processo_esperado": "EVAL-003",
       "etapa_esperada": "Protocolar licença de demolição",
@@ -294,6 +642,7 @@
     },
     {
       "id": "q10",
+      "conjunto": "teste",
       "pergunta": "Como conseguir o alvará de demolição do meu imóvel?",
       "processo_esperado": "EVAL-003",
       "etapa_esperada": "Emitir alvará de demolição",
@@ -301,6 +650,7 @@
     },
     {
       "id": "q11",
+      "conjunto": "calibracao",
       "pergunta": "Tem vistoria no processo de demolição de imóvel?",
       "processo_esperado": "EVAL-003",
       "etapa_esperada": "Vistoria técnica do imóvel",
@@ -308,6 +658,7 @@
     },
     {
       "id": "q12",
+      "conjunto": "calibracao",
       "pergunta": "Quero saber se posso construir no terreno, tem consulta de zoneamento?",
       "processo_esperado": "EVAL-004",
       "etapa_esperada": "Analisar compatibilidade com o zoneamento",
@@ -315,6 +666,7 @@
     },
     {
       "id": "q13",
+      "conjunto": "teste",
       "pergunta": "Como pedir certidão de uso do solo para o meu lote?",
       "processo_esperado": "EVAL-004",
       "etapa_esperada": "Protocolar consulta de uso do solo",
@@ -322,6 +674,7 @@
     },
     {
       "id": "q14",
+      "conjunto": "calibracao",
       "pergunta": "Qual o prazo da certidão de uso do solo?",
       "processo_esperado": "EVAL-004",
       "etapa_esperada": "Emitir certidão de uso do solo",
@@ -329,6 +682,7 @@
     },
     {
       "id": "q15",
+      "conjunto": "calibracao",
       "pergunta": "Quero reclamar do lixo acumulado na minha rua, onde registro?",
       "processo_esperado": "EVAL-005",
       "etapa_esperada": "Registrar manifestação no canal de Ouvidoria",
@@ -336,6 +690,7 @@
     },
     {
       "id": "q16",
+      "conjunto": "teste",
       "pergunta": "Como registrar uma denúncia na ouvidoria da prefeitura?",
       "processo_esperado": "EVAL-005",
       "etapa_esperada": "Classificar o teor da manifestação",
@@ -343,6 +698,7 @@
     },
     {
       "id": "q17",
+      "conjunto": "teste",
       "pergunta": "Quanto tempo a ouvidoria leva para responder a manifestação?",
       "processo_esperado": "EVAL-005",
       "etapa_esperada": "Consolidar resposta ao cidadão",
@@ -350,6 +706,7 @@
     },
     {
       "id": "q18",
+      "conjunto": "teste",
       "pergunta": "A ouvidoria encaminha a reclamação para o setor responsável?",
       "processo_esperado": "EVAL-005",
       "etapa_esperada": "Encaminhar ao setor competente",
@@ -357,6 +714,7 @@
     },
     {
       "id": "q19",
+      "conjunto": "calibracao",
       "pergunta": "Como faço para tirar passaporte?",
       "processo_esperado": null,
       "etapa_esperada": null,
@@ -364,6 +722,7 @@
     },
     {
       "id": "q20",
+      "conjunto": "teste",
       "pergunta": "Quero abrir uma empresa de food truck, qual a licença sanitária?",
       "processo_esperado": null,
       "etapa_esperada": null,
@@ -371,6 +730,7 @@
     },
     {
       "id": "q21",
+      "conjunto": "teste",
       "pergunta": "Preciso de licença ambiental para criar galinhas no quintal",
       "processo_esperado": null,
       "etapa_esperada": null,
@@ -378,6 +738,7 @@
     },
     {
       "id": "q22",
+      "conjunto": "teste",
       "pergunta": "Como peço segunda via da conta de água?",
       "processo_esperado": null,
       "etapa_esperada": null,
@@ -385,6 +746,7 @@
     },
     {
       "id": "q23",
+      "conjunto": "teste",
       "pergunta": "Quero autorização para soltar fogos de artifício em um show pirotécnico",
       "processo_esperado": null,
       "etapa_esperada": null,
