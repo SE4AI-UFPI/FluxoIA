@@ -28,7 +28,7 @@ from ...models import (
     StatusProcesso,
     VersaoFluxoBPMN,
 )
-from .normalizacao import tokens_unicos
+from .normalizacao import normalizar, tokens_unicos
 
 LIMITE_TERMOS = 600
 
@@ -153,6 +153,7 @@ def indexar_processo(processo: Processo) -> IndiceOrientacao | None:
             'versao_numero': versao.numero_versao if versao else '',
             'em_revisao': esta_em_revisao(processo, versao),
             'texto_indexado': texto,
+            'texto_busca': normalizar(texto),
             'termos': termos,
             'estrutura': estrutura,
         },

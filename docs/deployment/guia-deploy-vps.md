@@ -130,6 +130,28 @@ sudo crontab -e
 # 0 4 1 * * cd /var/www/fluxoia && backend/venv/bin/python backend/manage.py limpar_orientacoes >> backend/logs/limpar_orientacoes.log 2>&1
 ```
 
+#### Testes e avaliação em PostgreSQL
+
+A suíte roda em SQLite por padrão. Para exercitar também a busca textual nativa
+(`django.contrib.postgres`, config `portuguese`) e a avaliação do assistente:
+
+```bash
+cd /var/www/fluxoia
+source backend/venv/bin/activate
+
+# testes contra o Postgres do docker-compose
+export POSTGRES_DB=fluxoia POSTGRES_USER=fluxoia POSTGRES_PASSWORD=<senha>
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 USE_POSTGRES_TESTS=1
+pytest backend -q
+
+# avaliação do assistente (métricas de top-1, top-3, etapa, abstenção)
+python backend/scripts/eval_orientacoes.py --verboso
+```
+
+O arquivo `backend/tests/fixtures/orientacoes_casos.json` é editável: substitua o
+array `perguntas` pelas perguntas reais coletadas com a equipe, sem alterar o
+formato dos campos.
+
 ---
 
 ## 3. Configurar CI/CD com GitHub Actions

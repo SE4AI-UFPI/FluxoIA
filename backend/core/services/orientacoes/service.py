@@ -45,6 +45,11 @@ def _limiar_confianca() -> float:
     return float(getattr(settings, 'ORIENTACOES_LIMIAR_CONFIANCA', 0.35))
 
 
+def _limiar_confirmacao() -> float:
+    """Piso abaixo do qual nem vale a pena confirmar com o cidadão."""
+    return float(getattr(settings, 'ORIENTACOES_LIMIAR_CONFIRMACAO', 0.15))
+
+
 def _max_mensagens() -> int:
     return int(getattr(settings, 'ORIENTACOES_MAX_MENSAGENS_POR_CONSULTA', 8))
 
@@ -179,9 +184,17 @@ def _responder_nao_encontrada(consulta: OrientacaoConsulta, termo: str) -> dict[
     return _payload(consulta, resposta=TEXTO_NAO_ENCONTRADA)
 
 
-def _responder_esclarecimento(consulta: OrientacaoConsulta, candidatos) -> dict[str, Any]:
+def _responder_esclarecimento(
+    consulta: OrientacaoConsulta,
+    candidatos,
+    *,
+    confirmacao: bool = False,
+) -> dict[str, Any]:
     opcoes = esclarecimento.montar_opcoes(candidatos)
-    texto = esclarecimento.texto_pergunta(opcoes)
+    if confirmacao and opcoes:
+        texto = esclarecimento.texto_confirmacao(opcoes[0])
+    else:
+        texto = esclarecimento.texto_pergunta(opcoes)
 
     OrientacaoConsulta.objects.filter(pk=consulta.pk).update(
         status=StatusConsultaOrientacao.ESCLARECIMENTO,
@@ -212,12 +225,20 @@ def _processar(consulta: OrientacaoConsulta, texto: str, *, escolhido: dict[str,
     melhor = candidatos[0]
     consulta.confianca = melhor.score
 
-    if melhor.score < _limiar_confianca():
-        esclarecimentos_feitos = consulta.mensagens.filter(
-            papel=PapelMensagemOrientacao.ASSISTENTE,
-        ).exclude(opcoes=[]).count()
+    esclarecimentos_feitos = consulta.mensagens.filter(
+        papel=PapelMensagemOrientacao.ASSISTENTE,
+    ).exclude(opcoes=[]).count()
+
+    if melhor.score < _limiar_confirmacao():
         if len(candidatos) >= 2 and esclarecimentos_feitos < _max_esclarecimentos():
             return _responder_esclarecimento(consulta, candidatos)
+        return _responder_nao_encontrada(consulta, texto)
+
+    if melhor.score < _limiar_confianca():
+        if esclarecimentos_feitos < _max_esclarecimentos():
+            # Um único candidato plausível: confirma com o cidadão em vez de
+            # responder sobre o processo errado ou dizer que não encontrou.
+            return _responder_esclarecimento(consulta, candidatos, confirmacao=True)
         return _responder_nao_encontrada(consulta, texto)
 
     return _responder_com_indice(consulta, melhor.indice, texto)

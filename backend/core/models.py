@@ -825,6 +825,16 @@ class IndiceOrientacao(models.Model):
         help_text='Há uma versão nova em andamento; a resposta continua usando a publicada.',
     )
     texto_indexado = models.TextField('texto indexado', blank=True, default='')
+    texto_busca = models.TextField(
+        'texto normalizado para busca textual',
+        blank=True,
+        default='',
+        help_text=(
+            'Cópia sem acentos e em minúsculas de texto_indexado. Precisa ser '
+            'normalizada igual aos termos da consulta para que o stemmer do '
+            'PostgreSQL produza os mesmos lexemas.'
+        ),
+    )
     termos = models.JSONField('termos normalizados', default=list, blank=True)
     estrutura = models.JSONField('snapshot da estrutura publicada', default=dict, blank=True)
     indexado_em = models.DateTimeField('indexado em', auto_now=True)

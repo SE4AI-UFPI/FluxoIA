@@ -40,12 +40,34 @@ def texto_pergunta(opcoes: list[dict[str, Any]]) -> str:
     )
 
 
+def texto_confirmacao(opcao: dict[str, Any]) -> str:
+    """
+    Pergunta de confirmação usada quando só há um candidato plausível.
+
+    Evita responder sobre o processo errado sem simplesmente dizer "não encontrei":
+    o cidadão confirma ou reformula.
+    """
+    complemento = f' ({opcao["setor"]})' if opcao.get('setor') else ''
+    return (
+        'Encontrei um processo oficial que parece ser o que você procura: '
+        f'**{opcao["nome"]}**{complemento}.\n\n'
+        '1. Sim, é sobre isso\n'
+        '2. Não, é outro assunto\n\n'
+        'Se for outro assunto, descreva com outras palavras o serviço que você precisa.'
+    )
+
+
+CONFIRMACOES_POSITIVAS = frozenset(
+    {'sim', 's', 'isso', 'esse', 'essa', 'este', 'esta', 'correto', 'certo', 'exato', 'positivo'}
+)
+
+
 def resolver_escolha(texto: str, opcoes: list[dict[str, Any]]) -> dict[str, Any] | None:
     """
     Interpreta a resposta do cidadão.
 
-    Aceita o identificador do processo, o número da opção (``2``) ou o nome do
-    processo digitado livremente.
+    Aceita o identificador do processo, o número da opção (``2``), uma confirmação
+    (``sim``) ou o nome do processo digitado livremente.
     """
     if not opcoes:
         return None
@@ -64,6 +86,12 @@ def resolver_escolha(texto: str, opcoes: list[dict[str, Any]]) -> dict[str, Any]
             return opcoes[indice - 1]
 
     tokens_escolha = set(tokenizar(limpo))
+    if tokens_escolha & CONFIRMACOES_POSITIVAS:
+        return opcoes[0]
+
+    if tokens_escolha & {'nao', 'outro', 'outra', 'nada'}:
+        return None
+
     melhor: dict[str, Any] | None = None
     melhor_score = 0.0
     for opcao in opcoes:

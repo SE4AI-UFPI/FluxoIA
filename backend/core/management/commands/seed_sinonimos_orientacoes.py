@@ -32,6 +32,19 @@ SINONIMOS_INICIAIS = [
         'observacao': 'Programa Construa Fácil.',
     },
     {
+        'termo': 'manifestacao na ouvidoria',
+        'sinonimos': [
+            'reclamacao',
+            'reclamar',
+            'queixa',
+            'denuncia',
+            'sugestao',
+            'elogio',
+            'ouvidoria',
+        ],
+        'observacao': 'Vocabulário usado pelo cidadão para falar de manifestações.',
+    },
+    {
         'termo': 'protocolo',
         'sinonimos': ['abrir protocolo', 'numero de protocolo', 'registrar pedido'],
         'observacao': 'Abertura e acompanhamento de processo administrativo.',

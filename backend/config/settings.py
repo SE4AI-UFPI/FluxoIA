@@ -71,7 +71,15 @@ WSGI_APPLICATION = 'config.wsgi.application'
 import sys
 
 # Database (PostgreSQL when POSTGRES_DB is set, otherwise SQLite for local dev)
-use_postgres = bool(os.getenv('POSTGRES_DB')) and os.getenv('USE_SQLITE_TESTS') != '1' and 'pytest' not in sys.modules
+# A suíte de testes roda em SQLite por padrão; para exercitar o PostgreSQL real
+# use ``USE_POSTGRES_TESTS=1`` (o job de CI e o script de avaliação dependem disso).
+_rodando_pytest = 'pytest' in sys.modules
+_postgres_em_testes = os.getenv('USE_POSTGRES_TESTS', '').strip() == '1'
+use_postgres = (
+    bool(os.getenv('POSTGRES_DB'))
+    and os.getenv('USE_SQLITE_TESTS') != '1'
+    and (not _rodando_pytest or _postgres_em_testes)
+)
 if use_postgres:
     DATABASES = {
         'default': {
@@ -204,6 +212,7 @@ ORIENTACOES_RETENCAO_DIAS = int(os.getenv('ORIENTACOES_RETENCAO_DIAS', '365'))
 ORIENTACOES_MAX_MENSAGENS_POR_CONSULTA = int(os.getenv('ORIENTACOES_MAX_MENSAGENS_POR_CONSULTA', '8'))
 ORIENTACOES_MAX_CLARIFICACOES = int(os.getenv('ORIENTACOES_MAX_CLARIFICACOES', '2'))
 ORIENTACOES_LIMIAR_CONFIANCA = float(os.getenv('ORIENTACOES_LIMIAR_CONFIANCA', '0.35'))
+ORIENTACOES_LIMIAR_CONFIRMACAO = float(os.getenv('ORIENTACOES_LIMIAR_CONFIRMACAO', '0.10'))
 ORIENTACOES_MAX_CANDIDATOS = int(os.getenv('ORIENTACOES_MAX_CANDIDATOS', '5'))
 ORIENTACOES_USAR_LLM = os.getenv('ORIENTACOES_USAR_LLM', 'true').lower() in ('1', 'true', 'yes')
 

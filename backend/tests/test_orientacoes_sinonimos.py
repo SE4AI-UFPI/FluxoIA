@@ -1,5 +1,7 @@
 """Testes do vocabulário de sinônimos (edição restrita à administração)."""
 
+from io import StringIO
+
 import pytest
 from rest_framework.test import APIClient
 
@@ -69,6 +71,34 @@ class TestSinonimosAdmin:
 
         assert resposta.status_code == 400
 
+    def test_seed_inicial_e_idempotente(self):
+        from django.core.management import call_command
+
+        call_command('seed_sinonimos_orientacoes', stdout=StringIO())
+
+        total = SinonimoOrientacao.objects.count()
+        assert total >= 7
+
+        # Rodar novamente não pode duplicar nem sobrescrever o que a equipe editou.
+        call_command('seed_sinonimos_orientacoes', stdout=StringIO())
+
+        assert SinonimoOrientacao.objects.count() == total
+        assert SinonimoOrientacao.objects.filter(termo='interdição de via').count() == 1
+
+    def test_seed_com_sobrescrever_atualiza_sem_duplicar(self):
+        from django.core.management import call_command
+
+        call_command('seed_sinonimos_orientacoes', stdout=StringIO())
+        registro = SinonimoOrientacao.objects.get(termo='interdição de via')
+        registro.sinonimos = ['termo editado pela equipe']
+        registro.save(update_fields=['sinonimos'])
+
+        call_command('seed_sinonimos_orientacoes', sobrescrever=True, stdout=StringIO())
+
+        assert SinonimoOrientacao.objects.filter(termo='interdição de via').count() == 1
+        atualizado = SinonimoOrientacao.objects.get(termo='interdição de via')
+        assert 'bloqueio de rua' in atualizado.sinonimos
+
 
 @pytest.mark.django_db
 class TestSinonimoAmpliaBusca:
@@ -76,7 +106,11 @@ class TestSinonimoAmpliaBusca:
         from core.services.orientacoes import identificador, indexador
         from tests.orientacoes_suporte import criar_processo, publicar
 
-        revisor = criar_usuario('coordenador.vocab@example.test', 'Carla Coordenadora', PapelUsuario.COORDENADOR)
+        revisor = criar_usuario(
+            'coordenador.vocab@example.test',
+            'Carla Coordenadora',
+            PapelUsuario.COORDENADOR,
+        )
         processo, versao = criar_processo(
             criado_por=revisor,
             nome='Interdição de via para obras',

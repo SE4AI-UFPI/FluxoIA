@@ -4,10 +4,16 @@ Identificação do processo oficial correspondente à pergunta do cidadão.
 Estratégia da Fase 1 (sem embeddings):
 
 1. Expansão dos termos consultados pelos sinônimos cadastrados.
-2. Busca textual no PostgreSQL (``django.contrib.postgres``, config
-   ``portuguese``) quando o banco é PostgreSQL; nos demais bancos (SQLite em
-   desenvolvimento/testes) aplica-se uma pontuação determinística por termos.
-3. Reordenação opcional dos top candidatos pelo LLM já existente no projeto —
+2. **Recuperação** (recall): no PostgreSQL usa-se a busca textual nativa
+   (``django.contrib.postgres``, config ``portuguese``) sobre a coluna
+   ``texto_busca`` — sem acentos, para que documento e consulta passem pelo
+   mesmo stemmer. Nos demais bancos (SQLite em desenvolvimento/testes) a
+   recuperação percorre o índice em memória.
+3. **Pontuação** (precision): a mesma função determinística nos dois bancos,
+   comparando os termos da consulta com os termos do processo e com os termos do
+   nome. É isso que define o limiar de confiança, mantendo o comportamento
+   previsível e testável.
+4. Reordenação opcional dos top candidatos pelo LLM já existente no projeto —
    nunca para descobrir candidatos novos, apenas para desempatar.
 """
 
@@ -28,6 +34,9 @@ logger = logging.getLogger(__name__)
 PESO_NOME = 3.0
 PESO_TEXTO = 1.0
 BONUS_EXPRESSAO = 0.2
+#: Quantos documentos a recuperação pode devolver antes da pontuação.
+FATOR_RECALL = 5
+MINIMO_RECALL = 20
 
 
 @dataclass
@@ -46,65 +55,72 @@ def _banco_e_postgres() -> bool:
     return connection.vendor == 'postgresql'
 
 
-def _buscar_postgres(tokens: list[str], limite: int) -> list[tuple[str, float]]:
-    """Busca textual nativa do PostgreSQL com ranking por relevância."""
+def _recuperar_postgres(tokens: list[str], limite: int) -> tuple[list[str], dict[str, float]]:
+    """
+    Recupera candidatos com o FTS do PostgreSQL e devolve ``(ids, rank_normalizado)``.
+
+    Usa OR entre os termos (``raw``) em vez de AND: perguntas reais são longas e
+    exigir todos os termos zeraria a recuperação. O ranking do PostgreSQL decide
+    quem entra; a pontuação final é feita fora, de forma determinística.
+    """
     from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 
-    expressao = ' '.join(tokens)
+    expressao = ' | '.join(token for token in tokens if token)
     if not expressao.strip():
-        return []
+        return [], {}
 
-    vetor = SearchVector('texto_indexado', config='portuguese', weight='A')
-    consulta = SearchQuery(expressao, config='portuguese', search_type='websearch')
+    # A coluna é gravada sem acentos; o filtro precisa usar o operador de match
+    # (``@@``) gerado por ``filter(busca=consulta)``, porque ``ts_rank`` devolve
+    # valores residuais (ex.: 1e-20) mesmo sem casar.
+    vetor = SearchVector('texto_busca', config='portuguese', weight='A')
+    consulta = SearchQuery(expressao, config='portuguese', search_type='raw')
 
-    registros = (
-        IndiceOrientacao.objects.annotate(rank=SearchRank(vetor, consulta))
-        .filter(rank__gt=0)
+    registros = list(
+        IndiceOrientacao.objects.annotate(busca=vetor, rank=SearchRank(vetor, consulta))
+        .filter(busca=consulta)
         .order_by('-rank')
         .values_list('id', 'rank')[:limite]
     )
-    resultados = [(str(identificador), float(rank or 0)) for identificador, rank in registros]
-    if not resultados:
-        return []
+    if not registros:
+        return [], {}
 
-    maior = max(rank for _, rank in resultados) or 1.0
-    return [(identificador, min(rank / maior, 1.0)) for identificador, rank in resultados]
+    maior = max(float(rank or 0.0) for _, rank in registros) or 1.0
+    ids = [str(identificador) for identificador, _ in registros]
+    ranks = {
+        str(identificador): min(float(rank or 0.0) / maior, 1.0)
+        for identificador, rank in registros
+    }
+    return ids, ranks
 
 
-def _buscar_por_termos(tokens: list[str], limite: int) -> list[tuple[str, float]]:
-    """Pontuação determinística por sobreposição de termos (SQLite e afins)."""
-    if not tokens:
-        return []
+def _pontuar(indice: IndiceOrientacao, consultados: list[str], *, base: int) -> float:
+    """
+    Aderência lexical entre os termos da consulta e os do processo (0..1).
 
-    consultados = list(dict.fromkeys(tokens))
-    pontuacoes: list[tuple[str, float]] = []
+    ``consultados`` inclui as variações de sinônimos; ``base`` é a quantidade de
+    termos da pergunta original. Usar a base no denominador evita que a expansão
+    de sinônimos dilua a pontuação de uma correspondência legítima.
+    """
+    termos_indice = set(indice.termos or [])
+    termos_nome = set(tokenizar(indice.processo.nome or ''))
 
-    for indice in IndiceOrientacao.objects.select_related('processo').all():
-        termos_indice = set(indice.termos or [])
-        termos_nome = set(tokenizar(indice.processo.nome or ''))
+    bruto = 0.0
+    for token in consultados:
+        if token in termos_nome:
+            bruto += PESO_NOME
+        elif token in termos_indice:
+            bruto += PESO_TEXTO
 
-        bruto = 0.0
-        for token in consultados:
-            if token in termos_nome:
-                bruto += PESO_NOME
-            elif token in termos_indice:
-                bruto += PESO_TEXTO
+    if bruto <= 0:
+        return 0.0
 
-        if bruto <= 0:
-            continue
+    score = min(bruto / (PESO_NOME * max(base, 1)), 1.0)
 
-        score = bruto / (PESO_NOME * len(consultados))
-        score = min(score, 1.0)
+    expressao = normalizar(' '.join(consultados))
+    if expressao and expressao in normalizar(indice.texto_busca or indice.texto_indexado):
+        score = min(score + BONUS_EXPRESSAO, 1.0)
 
-        # Bônus quando a expressão completa aparece no texto indexado.
-        expressao = normalizar(' '.join(consultados))
-        if expressao and expressao in normalizar(indice.texto_indexado):
-            score = min(score + BONUS_EXPRESSAO, 1.0)
-
-        pontuacoes.append((str(indice.id), score))
-
-    pontuacoes.sort(key=lambda item: item[1], reverse=True)
-    return pontuacoes[:limite]
+    return score
 
 
 def buscar(texto: str, *, limite: int | None = None) -> list[Candidato]:
@@ -116,29 +132,31 @@ def buscar(texto: str, *, limite: int | None = None) -> list[Candidato]:
     if not tokens:
         return []
 
+    consultados = list(dict.fromkeys(tokens))
+    base = max(len(tokenizar(texto)), 1)
+
     if _banco_e_postgres():
-        bruto = _buscar_postgres(tokens, limite)
+        ids, _ranks = _recuperar_postgres(consultados, max(limite * FATOR_RECALL, MINIMO_RECALL))
+        if not ids:
+            return []
+        indices = {
+            str(indice.id): indice
+            for indice in IndiceOrientacao.objects.select_related('processo', 'versao').filter(id__in=ids)
+        }
     else:
-        bruto = _buscar_por_termos(tokens, limite)
+        indices = {
+            str(indice.id): indice
+            for indice in IndiceOrientacao.objects.select_related('processo', 'versao')
+        }
 
-    if not bruto:
-        return []
-
-    # ``in_bulk`` devolve as chaves como UUID; normalizamos para comparar com os
-    # identificadores textuais usados na pontuação.
-    indices = {
-        str(chave): valor
-        for chave, valor in IndiceOrientacao.objects.select_related('processo', 'versao')
-        .in_bulk([identificador for identificador, _ in bruto])
-        .items()
-    }
     candidatos = [
-        Candidato(indice=indices[identificador], score=score)
-        for identificador, score in bruto
-        if identificador in indices
+        Candidato(indice=indice, score=score)
+        for indice in indices.values()
+        if (score := _pontuar(indice, consultados, base=base)) > 0
     ]
+
     candidatos.sort(key=lambda candidato: candidato.score, reverse=True)
-    return candidatos
+    return candidatos[:limite]
 
 
 def reordenar_com_llm(texto: str, candidatos: list[Candidato]) -> list[Candidato]:
