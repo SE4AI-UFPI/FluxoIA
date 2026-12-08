@@ -1,12 +1,14 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { AlertCircle, ArrowRight, Eye, EyeOff, HelpCircle, Loader2 } from 'lucide-react'
 import { FioDeFluxo } from '@/components/brand/FioDeFluxo'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ORIENTACOES_TEXTS } from '@/constants/orientacoesTexts'
 import { useAuth } from '@/contexts/AuthContext'
+import { orientacoesService } from '@/services/orientacoesService'
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -17,12 +19,38 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
+  const [mostrarSuporte, setMostrarSuporte] = React.useState(false)
 
   React.useEffect(() => {
     if (isAuthenticated) {
       navigate('/', { replace: true })
     }
   }, [isAuthenticated, navigate])
+
+  // O atalho só aparece quando o serviço responde que está habilitado. Qualquer
+  // falha (timeout, 404, rede) mantém o botão oculto — inclusive quando o fetch
+  // demora mais que o timeout abaixo.
+  React.useEffect(() => {
+    let ativo = true
+    const controlador = new AbortController()
+    const prazo = window.setTimeout(() => controlador.abort(), 4000)
+
+    orientacoesService
+      .obterStatus()
+      .then((status) => {
+        if (ativo) setMostrarSuporte(status.habilitado === true)
+      })
+      .catch(() => {
+        if (ativo) setMostrarSuporte(false)
+      })
+      .finally(() => window.clearTimeout(prazo))
+
+    return () => {
+      ativo = false
+      window.clearTimeout(prazo)
+      controlador.abort()
+    }
+  }, [])
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -201,6 +229,32 @@ export function LoginPage() {
                   )}
                 </Button>
               </form>
+
+              {mostrarSuporte ? (
+                <div className="mt-4">
+                  <div className="flex items-center gap-3" aria-hidden="true">
+                    <span className="h-px flex-1 bg-fx-linha" />
+                    <span className="text-[11px] uppercase tracking-wide text-fx-cinza">
+                      {ORIENTACOES_TEXTS.divisoriaOu}
+                    </span>
+                    <span className="h-px flex-1 bg-fx-linha" />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    className="mt-3 w-full"
+                    onClick={() => navigate('/orientacoes')}
+                  >
+                    <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                    {ORIENTACOES_TEXTS.suporteOperacional}
+                  </Button>
+                  <p className="mt-2 text-center text-xs text-fx-cinza">
+                    {ORIENTACOES_TEXTS.suporteAjuda}
+                  </p>
+                </div>
+              ) : null}
 
               <div className="mt-6 pt-5 border-t border-fx-linha/70">
                 <p className="text-xs leading-relaxed text-fx-cinza">

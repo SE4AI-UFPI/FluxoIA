@@ -735,5 +735,262 @@ class Notificacao(models.Model):
         return f'{self.titulo} → {self.destinatario_id}'
 
 
+# ---------------------------------------------------------------------------
+# Orientações — assistente público de apoio operacional
+# ---------------------------------------------------------------------------
+
+
+class SinonimoOrientacao(models.Model):
+    """
+    Equivalências de vocabulário usadas na identificação do processo.
+
+    Ex.: ``termo="interdição de via"`` com ``sinonimos=["bloqueio de rua", "fechar rua"]``.
+    Editável pelo Django admin; nenhum ajuste de código é necessário para incluir
+    gírias ou nomes populares usados pelos solicitantes.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    termo = models.CharField(
+        'termo de referência',
+        max_length=80,
+        unique=True,
+        help_text='Forma preferencial, em minúsculas. Ex.: interdição de via',
+    )
+    sinonimos = models.JSONField(
+        'sinônimos',
+        default=list,
+        blank=True,
+        help_text='Lista de expressões equivalentes. Ex.: ["bloqueio de rua", "fechar rua"]',
+    )
+    observacao = models.CharField('observação', max_length=255, blank=True, default='')
+    ativo = models.BooleanField('ativo', default=True)
+    criado_em = models.DateTimeField('criado em', auto_now_add=True)
+    atualizado_em = models.DateTimeField('atualizado em', auto_now=True)
+
+    class Meta:
+        db_table = 'orientacoes_sinonimos'
+        verbose_name = 'sinônimo de orientação'
+        verbose_name_plural = 'sinônimos de orientação'
+        ordering = ['termo']
+
+    def __str__(self) -> str:
+        return f'{self.termo} ({len(self.sinonimos or [])} sinônimos)'
+
+    @classmethod
+    def mapa(cls) -> dict[str, frozenset[str]]:
+        """Mapa ``variação -> grupo de variações`` expandido nos dois sentidos."""
+        from .services.orientacoes.normalizacao import normalizar
+
+        mapa: dict[str, frozenset[str]] = {}
+        if not cls.objects.filter(ativo=True).exists():
+            return mapa
+
+        for registro in cls.objects.filter(ativo=True):
+            variacoes = {normalizar(registro.termo)}
+            variacoes.update(normalizar(item) for item in (registro.sinonimos or []))
+            variacoes.discard('')
+            grupo = frozenset(variacoes)
+            for variacao in grupo:
+                mapa[variacao] = grupo
+        return mapa
+
+
+class IndiceOrientacao(models.Model):
+    """
+    Índice de leitura do corpus oficial (somente processos já validados).
+
+    Guarda um snapshot de ``estrutura_json`` para que a resposta pública nunca
+    dependa de rascunhos: se o processo voltar para modelagem, o snapshot da
+    versão publicada continua servindo de fonte até nova publicação.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    processo = models.OneToOneField(
+        Processo,
+        on_delete=models.CASCADE,
+        related_name='indice_orientacao',
+    )
+    versao = models.ForeignKey(
+        VersaoFluxoBPMN,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='indices_orientacao',
+        verbose_name='versão publicada indexada',
+    )
+    versao_numero = models.CharField('número da versão indexada', max_length=20, blank=True, default='')
+    em_revisao = models.BooleanField(
+        'em revisão',
+        default=False,
+        help_text='Há uma versão nova em andamento; a resposta continua usando a publicada.',
+    )
+    texto_indexado = models.TextField('texto indexado', blank=True, default='')
+    texto_busca = models.TextField(
+        'texto normalizado para busca textual',
+        blank=True,
+        default='',
+        help_text=(
+            'Cópia sem acentos e em minúsculas de texto_indexado. Precisa ser '
+            'normalizada igual aos termos da consulta para que o stemmer do '
+            'PostgreSQL produza os mesmos lexemas.'
+        ),
+    )
+    termos = models.JSONField('termos normalizados', default=list, blank=True)
+    estrutura = models.JSONField('snapshot da estrutura publicada', default=dict, blank=True)
+    indexado_em = models.DateTimeField('indexado em', auto_now=True)
+
+    class Meta:
+        db_table = 'orientacoes_indice'
+        verbose_name = 'índice de orientação'
+        verbose_name_plural = 'índice de orientações'
+        ordering = ['processo__nome']
+        indexes = [models.Index(fields=['em_revisao'])]
+
+    def __str__(self) -> str:
+        return f'Índice — {self.processo.nome} (v{self.versao_numero or "?"})'
+
+
+class StatusConsultaOrientacao(models.TextChoices):
+    RESPONDIDA = 'respondida', 'Respondida'
+    ESCLARECIMENTO = 'esclarecimento', 'Aguardando esclarecimento'
+    NAO_ENCONTRADA = 'nao_encontrada', 'Não encontrada na base oficial'
+    ERRO = 'erro', 'Falha no processamento'
+
+
+class OrientacaoConsulta(models.Model):
+    """
+    Consulta anônima ao assistente público.
+
+    Nenhum dado pessoal é persistido: ``texto_consulta`` já chega mascarado e o
+    IP é guardado apenas como hash (para auditoria de abuso, sem identificar a
+    pessoa). A retenção é controlada por ``ORIENTACOES_RETENCAO_DIAS``.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    sessao_id = models.CharField('identificador da sessão', max_length=64, db_index=True)
+    ip_hash = models.CharField('hash do IP', max_length=64, blank=True, default='')
+    texto_consulta = models.TextField('consulta (mascarada)')
+    status = models.CharField(
+        'status',
+        max_length=20,
+        choices=StatusConsultaOrientacao.choices,
+        default=StatusConsultaOrientacao.RESPONDIDA,
+    )
+    processo = models.ForeignKey(
+        Processo,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='consultas_orientacao',
+    )
+    versao_numero = models.CharField('versão usada na resposta', max_length=20, blank=True, default='')
+    confianca = models.FloatField('confiança da identificação', default=0.0)
+    total_mensagens = models.PositiveIntegerField('total de mensagens', default=0)
+    criado_em = models.DateTimeField('criada em', auto_now_add=True)
+    atualizado_em = models.DateTimeField('atualizada em', auto_now=True)
+
+    class Meta:
+        db_table = 'orientacoes_consultas'
+        verbose_name = 'consulta de orientação'
+        verbose_name_plural = 'consultas de orientação'
+        ordering = ['-criado_em']
+        indexes = [
+            models.Index(fields=['sessao_id', '-criado_em']),
+            models.Index(fields=['-criado_em']),
+        ]
+
+    def __str__(self) -> str:
+        return f'Consulta {self.id} ({self.get_status_display()})'
+
+
+class PapelMensagemOrientacao(models.TextChoices):
+    USUARIO = 'usuario', 'Usuário'
+    ASSISTENTE = 'assistente', 'Assistente'
+
+
+class OrientacaoMensagem(models.Model):
+    """Turno da conversa, com as fontes e evidências usadas na resposta."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    consulta = models.ForeignKey(
+        OrientacaoConsulta,
+        on_delete=models.CASCADE,
+        related_name='mensagens',
+    )
+    papel = models.CharField('papel', max_length=20, choices=PapelMensagemOrientacao.choices)
+    conteudo = models.TextField('conteúdo')
+    fontes = models.JSONField('fontes oficiais', default=list, blank=True)
+    evidencias = models.JSONField('evidências utilizadas', default=dict, blank=True)
+    opcoes = models.JSONField('opções de esclarecimento', default=list, blank=True)
+    criado_em = models.DateTimeField('criada em', auto_now_add=True)
+
+    class Meta:
+        db_table = 'orientacoes_mensagens'
+        verbose_name = 'mensagem de orientação'
+        verbose_name_plural = 'mensagens de orientação'
+        ordering = ['criado_em']
+        indexes = [models.Index(fields=['consulta', 'criado_em'])]
+
+    def __str__(self) -> str:
+        return f'{self.get_papel_display()} — {self.consulta_id}'
+
+
+class OrientacaoFeedback(models.Model):
+    """Avaliação de utilidade da resposta (uma por consulta)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    consulta = models.OneToOneField(
+        OrientacaoConsulta,
+        on_delete=models.CASCADE,
+        related_name='feedback',
+    )
+    util = models.BooleanField('resposta útil')
+    motivo = models.CharField('motivo', max_length=255, blank=True, default='')
+    criado_em = models.DateTimeField('criado em', auto_now_add=True)
+
+    class Meta:
+        db_table = 'orientacoes_feedback'
+        verbose_name = 'feedback de orientação'
+        verbose_name_plural = 'feedbacks de orientação'
+        ordering = ['-criado_em']
+
+    def __str__(self) -> str:
+        return f'Feedback {"útil" if self.util else "não útil"} — {self.consulta_id}'
+
+
+class OrientacaoNaoEncontrada(models.Model):
+    """
+    Demanda não coberta pelo corpus oficial.
+
+    Serve como fila de lacunas para a gestão (fora do escopo desta entrega):
+    registra o termo mascarado e quantas vezes ele apareceu.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    consulta = models.ForeignKey(
+        OrientacaoConsulta,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='nao_encontradas',
+    )
+    termo = models.CharField('termo consultado (mascarado)', max_length=200)
+    termo_normalizado = models.CharField('termo normalizado', max_length=200, unique=True)
+    ocorrencias = models.PositiveIntegerField('ocorrências', default=1)
+    resolvido_em = models.DateTimeField('resolvido em', null=True, blank=True)
+    criado_em = models.DateTimeField('criado em', auto_now_add=True)
+    atualizado_em = models.DateTimeField('atualizado em', auto_now=True)
+
+    class Meta:
+        db_table = 'orientacoes_nao_encontradas'
+        verbose_name = 'demanda não encontrada'
+        verbose_name_plural = 'demandas não encontradas'
+        ordering = ['-atualizado_em']
+
+    def __str__(self) -> str:
+        return f'{self.termo} ({self.ocorrencias}x)'
+
+
+
 
 

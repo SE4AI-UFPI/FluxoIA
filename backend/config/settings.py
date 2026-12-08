@@ -71,7 +71,15 @@ WSGI_APPLICATION = 'config.wsgi.application'
 import sys
 
 # Database (PostgreSQL when POSTGRES_DB is set, otherwise SQLite for local dev)
-use_postgres = bool(os.getenv('POSTGRES_DB')) and os.getenv('USE_SQLITE_TESTS') != '1' and 'pytest' not in sys.modules
+# A suíte de testes roda em SQLite por padrão; para exercitar o PostgreSQL real
+# use ``USE_POSTGRES_TESTS=1`` (o job de CI e o script de avaliação dependem disso).
+_rodando_pytest = 'pytest' in sys.modules
+_postgres_em_testes = os.getenv('USE_POSTGRES_TESTS', '').strip() == '1'
+use_postgres = (
+    bool(os.getenv('POSTGRES_DB'))
+    and os.getenv('USE_SQLITE_TESTS') != '1'
+    and (not _rodando_pytest or _postgres_em_testes)
+)
 if use_postgres:
     DATABASES = {
         'default': {
@@ -127,6 +135,10 @@ REST_FRAMEWORK = {
     'DEFAULT_PARSER_CLASSES': [
         'rest_framework.parsers.JSONParser',
     ],
+    'DEFAULT_THROTTLE_RATES': {
+        'orientacoes_sessao': os.getenv('ORIENTACOES_THROTTLE_SESSAO', '10/min'),
+        'orientacoes_ip': os.getenv('ORIENTACOES_THROTTLE_IP', '300/hour'),
+    },
 }
 
 SIMPLE_JWT = {
@@ -160,3 +172,47 @@ LLM_MODEL = os.getenv('LLM_MODEL', 'gemini/gemini-2.0-flash')
 LLM_BASE_URL = os.getenv('LLM_BASE_URL', '')
 LLM_API_KEY = os.getenv('LLM_API_KEY', '')
 LLM_TIMEOUT = int(os.getenv('LLM_TIMEOUT', '60'))
+
+# ---------------------------------------------------------------------------
+# Cache
+# ---------------------------------------------------------------------------
+# ``default`` preserva o comportamento histórico do projeto (LocMemCache).
+# ``throttle`` existe exclusivamente para os contadores de rate limit do módulo
+# de Orientações: usa Redis quando REDIS_URL estiver definida (preparado para o
+# futuro, sem exigir o pacote ``redis`` instalado agora) e, caso contrário, cai
+# para DatabaseCache — que é compartilhado entre workers e exige a execução de
+# ``python manage.py createcachetable`` após as migrações.
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+
+if REDIS_URL:
+    _cache_throttle = {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': REDIS_URL,
+    }
+else:
+    _cache_throttle = {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': os.getenv('ORIENTACOES_THROTTLE_TABLE', 'orientacoes_throttle_cache'),
+        'TIMEOUT': 3600,
+    }
+
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'fluxoia-default',
+    },
+    'throttle': _cache_throttle,
+}
+
+# ---------------------------------------------------------------------------
+# Orientações — assistente público de apoio operacional
+# ---------------------------------------------------------------------------
+ORIENTACOES_ENABLED = os.getenv('ORIENTACOES_ENABLED', 'False').lower() in ('1', 'true', 'yes')
+ORIENTACOES_RETENCAO_DIAS = int(os.getenv('ORIENTACOES_RETENCAO_DIAS', '365'))
+ORIENTACOES_MAX_MENSAGENS_POR_CONSULTA = int(os.getenv('ORIENTACOES_MAX_MENSAGENS_POR_CONSULTA', '8'))
+ORIENTACOES_MAX_CLARIFICACOES = int(os.getenv('ORIENTACOES_MAX_CLARIFICACOES', '2'))
+ORIENTACOES_LIMIAR_CONFIANCA = float(os.getenv('ORIENTACOES_LIMIAR_CONFIANCA', '0.35'))
+ORIENTACOES_LIMIAR_CONFIRMACAO = float(os.getenv('ORIENTACOES_LIMIAR_CONFIRMACAO', '0.10'))
+ORIENTACOES_MAX_CANDIDATOS = int(os.getenv('ORIENTACOES_MAX_CANDIDATOS', '5'))
+ORIENTACOES_USAR_LLM = os.getenv('ORIENTACOES_USAR_LLM', 'true').lower() in ('1', 'true', 'yes')
+

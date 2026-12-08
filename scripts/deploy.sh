@@ -36,6 +36,9 @@ pip install -r backend/requirements.txt --quiet
 echo "    Executando migrações do banco de dados..."
 python backend/manage.py migrate --noinput
 
+echo "    Garantindo a tabela de cache usada pelo rate limit das Orientações..."
+python backend/manage.py createcachetable
+
 echo "    Coletando arquivos estáticos..."
 python backend/manage.py collectstatic --noinput
 

@@ -19,6 +19,7 @@ from .models import (
     PrioridadeDemanda,
     Processo,
     RevisaoGovernanca,
+    SinonimoOrientacao,
     StatusConvite,
     StatusProcesso,
     TipoConvite,
@@ -721,6 +722,45 @@ class NotificacaoSerializer(serializers.ModelSerializer):
             'criado_em',
         ]
         read_only_fields = ['id', 'categoria', 'titulo', 'mensagem', 'criado_em']
+
+
+class OrientacaoConsultaSerializer(serializers.Serializer):
+    """Payload público de abertura de consulta (sem autenticação)."""
+
+    sessao_id = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
+    pergunta = serializers.CharField(min_length=5, max_length=1000, trim_whitespace=True)
+
+
+class OrientacaoMensagemSerializer(serializers.Serializer):
+    """Payload público de continuação da conversa."""
+
+    mensagem = serializers.CharField(min_length=1, max_length=1000, trim_whitespace=True)
+
+
+class OrientacaoFeedbackSerializer(serializers.Serializer):
+    """Avaliação de utilidade da resposta."""
+
+    util = serializers.BooleanField()
+    motivo = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+
+
+class SinonimoOrientacaoSerializer(serializers.ModelSerializer):
+    """Vocabulário editável pela administração (busca das Orientações)."""
+
+    class Meta:
+        model = SinonimoOrientacao
+        fields = ['id', 'termo', 'sinonimos', 'observacao', 'ativo', 'criado_em', 'atualizado_em']
+        read_only_fields = ['id', 'criado_em', 'atualizado_em']
+
+    def validate_termo(self, valor: str) -> str:
+        return (valor or '').strip().lower()
+
+    def validate_sinonimos(self, valor):
+        if not isinstance(valor, list) or not all(isinstance(item, str) for item in valor):
+            raise serializers.ValidationError('Informe uma lista de textos.')
+        return [item.strip().lower() for item in valor if item and item.strip()]
+
+
 
 
 

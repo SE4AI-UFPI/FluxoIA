@@ -89,6 +89,69 @@ chmod +x /var/www/fluxoia/scripts/deploy.sh
 
 Pronto! Acesse no navegador: `http://<IP_DA_SUA_VPS>`
 
+### 2.8 Módulo de Orientações (assistente público)
+
+O assistente de Orientações responde **sem login** e usa um cache próprio para o
+rate limit. Três passos são obrigatórios em produção:
+
+1. **Tabela de cache dos contadores** — o `scripts/deploy.sh` já executa
+   `manage.py createcachetable` logo após as migrações. Para rodar manualmente:
+   ```bash
+   cd /var/www/fluxoia
+   source backend/venv/bin/activate
+   python backend/manage.py createcachetable
+   ```
+   Sem essa tabela (e sem Redis), o rate limit falha com erro de banco.
+   Alternativa compartilhada entre workers: definir `REDIS_URL` no `.env`
+   (requer servidor Redis e o pacote `redis` instalado no venv).
+
+2. **Habilitar a flag e ajustar os limites** no `/var/www/fluxoia/backend/.env`:
+   ```bash
+   ORIENTACOES_ENABLED=True
+   ORIENTACOES_THROTTLE_SESSAO=10/min
+   ORIENTACOES_THROTTLE_IP=300/hour
+   ORIENTACOES_RETENCAO_DIAS=365
+   ```
+
+3. **Indexar o corpus oficial** (apenas processos validados pelo coordenador) e
+   manter o índice atualizado após cada publicação:
+   ```bash
+   python backend/manage.py reindexar_orientacoes
+   python backend/manage.py seed_sinonimos_orientacoes   # vocabulário inicial
+   ```
+
+O comando `manage.py check` emite o aviso `orientacoes.W001` se a flag estiver
+ligada com `DEBUG=False` e o cache `throttle` for LocMemCache (contadores não
+compartilhados entre workers).
+
+Para aplicar a política de retenção (LGPD), agende a limpeza mensal:
+```bash
+sudo crontab -e
+# 0 4 1 * * cd /var/www/fluxoia && backend/venv/bin/python backend/manage.py limpar_orientacoes >> backend/logs/limpar_orientacoes.log 2>&1
+```
+
+#### Testes e avaliação em PostgreSQL
+
+A suíte roda em SQLite por padrão. Para exercitar também a busca textual nativa
+(`django.contrib.postgres`, config `portuguese`) e a avaliação do assistente:
+
+```bash
+cd /var/www/fluxoia
+source backend/venv/bin/activate
+
+# testes contra o Postgres do docker-compose
+export POSTGRES_DB=fluxoia POSTGRES_USER=fluxoia POSTGRES_PASSWORD=<senha>
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 USE_POSTGRES_TESTS=1
+pytest backend -q
+
+# avaliação do assistente (métricas de top-1, top-3, etapa, abstenção)
+python backend/scripts/eval_orientacoes.py --verboso
+```
+
+O arquivo `backend/tests/fixtures/orientacoes_casos.json` é editável: substitua o
+array `perguntas` pelas perguntas reais coletadas com a equipe, sem alterar o
+formato dos campos.
+
 ---
 
 ## 3. Configurar CI/CD com GitHub Actions
