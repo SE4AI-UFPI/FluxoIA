@@ -101,7 +101,8 @@ class TestSinonimosAdmin:
 
 
 @pytest.mark.django_db
-class TestSinonimoAmpliaBusca:    def test_vocabulario_popular_encontra_o_processo_oficial(self):
+class TestSinonimoAmpliaBusca:
+    def test_vocabulario_popular_encontra_o_processo_oficial(self):
         from core.services.orientacoes import identificador, indexador
         from tests.orientacoes_suporte import criar_processo, publicar
 
