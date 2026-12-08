@@ -3,8 +3,9 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Undo2 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAuth } from '@/contexts/AuthContext'
+import { ProcessHistoryTimeline } from '@/features/governance/components/ProcessHistoryTimeline'
 import { PAPEL_LABEL } from '@/types/auth'
 import { BPMNReviewPanel } from '../components/BPMNReviewPanel'
 import { RevisionTimeline } from '../components/RevisionTimeline'
@@ -87,15 +88,21 @@ export function ValidationPage() {
       if (payload.decisao === 'aprovado') {
         await aprovarProcesso(selecionado.id, payload.parecer || 'Fluxo homologado pela supervisão.')
       } else if (payload.decisao === 'ajustes_solicitados') {
+        // Justificativa obrigatória para devolver a edição ao responsável.
+        if (parecerComChecklist.length < 15) {
+          setErroAcao('Descreva o que deve ser corrigido (mínimo de 15 caracteres).')
+          setEnviando(false)
+          return
+        }
         await solicitarCorrecao(selecionado.id, parecerComChecklist)
       } else {
         await devolverProcesso(selecionado.id, parecerComChecklist)
       }
       const mensagem =
         payload.decisao === 'aprovado'
-          ? 'Processo homologado e encaminhado ao coordenador para o aval final.'
+          ? 'Processo homologado e encaminhado ao coordenador para validação.'
           : payload.decisao === 'ajustes_solicitados'
-            ? 'Correção solicitada ao autor do processo.'
+            ? 'Correção solicitada ao responsável pelo mapeamento.'
             : 'Processo devolvido para reajuste completo.'
       setParecer('')
       setChecklist({})
@@ -264,12 +271,12 @@ export function ValidationPage() {
                 <CardContent className="space-y-2 pt-0 text-sm text-fx-cinza">
                   {selecionado.status === 'aprovado' ? (
                     <p>
-                      Homologado pela supervisão. Aguardando o <strong>aval final do coordenador</strong>{' '}
-                      para ser publicado. Se o coordenador discordar, o processo volta para esta fila.
+                      Homologado pelo supervisor. Aguardando a <strong>validação do coordenador</strong>{' '}
+                      para ser publicado. Se o coordenador solicitar ajustes, o processo volta para esta fila.
                     </p>
                   ) : selecionado.status === 'publicado' ? (
                     <p>
-                      Publicado
+                      Validado
                       {selecionado.publicado_por_nome && (
                         <> por <strong>{selecionado.publicado_por_nome}</strong></>
                       )}
@@ -289,6 +296,18 @@ export function ValidationPage() {
             )}
 
             <RevisionTimeline processo={selecionado} />
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Histórico do fluxo de aprovação</CardTitle>
+                <CardDescription>
+                  Criação, atribuição, correções, homologações e validações com autor e data.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-2">
+                <ProcessHistoryTimeline processoId={selecionado.id} />
+              </CardContent>
+            </Card>
           </>
         )}
       </main>

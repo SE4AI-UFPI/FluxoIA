@@ -1,18 +1,61 @@
-from django.db.models import QuerySet
+from django.db.models import F, Q, QuerySet
 from rest_framework_simplejwt.tokens import RefreshToken
 from core.models import PapelUsuario, User
+
+# Campos que o usuário pode usar para ordenar a listagem (allowlist evita
+# ordenação por campos internos ou custosos).
+CAMPOS_ORDENACAO = {
+    'nome': ('nome', 'email'),
+    '-nome': ('-nome', 'email'),
+    'cadastro': ('criado_em', 'nome'),
+    '-cadastro': ('-criado_em', 'nome'),
+    'status': ('is_active', 'nome'),
+    '-status': ('-is_active', 'nome'),
+    'perfil': ('papel', 'nome'),
+    '-perfil': ('-papel', 'nome'),
+}
+ORDENACAO_PADRAO = 'nome'
 
 
 def listar_usuarios(
     *,
+    busca: str | None = None,
+    nome: str | None = None,
+    email: str | None = None,
+    matricula: str | None = None,
+    unidade: str | None = None,
     papel: str | None = None,
     secretaria: str | None = None,
     setor: str | None = None,
     is_active: str | None = None,
+    ordenacao: str | None = None,
     usuario_solicitante: User | None = None,
 ) -> QuerySet[User]:
-    """Lista usuários do sistema aplicando filtros opcionais."""
+    """Lista usuários aplicando filtros e ordenação antes da paginação."""
     qs = User.objects.all()
+
+    if busca:
+        termo = busca.strip()
+        qs = qs.filter(
+            Q(nome__icontains=termo)
+            | Q(email__icontains=termo)
+            | Q(matricula__icontains=termo)
+            | Q(setor__icontains=termo)
+            | Q(secretaria__icontains=termo)
+        )
+
+    if nome:
+        qs = qs.filter(nome__icontains=nome.strip())
+
+    if email:
+        qs = qs.filter(email__icontains=email.strip())
+
+    if matricula:
+        qs = qs.filter(matricula__icontains=matricula.strip())
+
+    if unidade:
+        termo = unidade.strip()
+        qs = qs.filter(Q(setor__icontains=termo) | Q(secretaria__icontains=termo))
 
     if papel:
         qs = qs.filter(papel=papel)
@@ -30,13 +73,27 @@ def listar_usuarios(
     if usuario_solicitante and usuario_solicitante.papel != PapelUsuario.ADMIN:
         qs = qs.filter(pk=usuario_solicitante.pk)
 
-    return qs
+    return _aplicar_ordenacao(qs, ordenacao)
+
+
+def _aplicar_ordenacao(qs: QuerySet[User], ordenacao: str | None) -> QuerySet[User]:
+    chave = (ordenacao or ORDENACAO_PADRAO).strip()
+    if chave not in CAMPOS_ORDENACAO and chave not in ('ultimo_acesso', '-ultimo_acesso'):
+        chave = ORDENACAO_PADRAO
+
+    if chave in ('ultimo_acesso', '-ultimo_acesso'):
+        # Quem nunca acessou deve ficar sempre no fim da lista.
+        expressao = F('ultimo_acesso')
+        expressao = expressao.asc(nulls_last=True) if chave == 'ultimo_acesso' else expressao.desc(nulls_last=True)
+        return qs.order_by(expressao, 'nome')
+
+    return qs.order_by(*CAMPOS_ORDENACAO[chave])
 
 
 def criar_usuario(*, dados: dict) -> User:
-    """Cria um novo usuário criptografando a senha."""
+    """Cria um novo usuário criptografando a senha (quando informada)."""
     dados_limpos = dict(dados)
-    password = dados_limpos.pop('password')
+    password = dados_limpos.pop('password', None)
     return User.objects.create_user(password=password, **dados_limpos)
 
 

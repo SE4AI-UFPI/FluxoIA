@@ -135,6 +135,25 @@ SIMPLE_JWT = {
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
+# URL pública do frontend (usada nos links de convite/ativação por e-mail)
+FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:5173')
+
+# E-mail (convites e ativação de conta)
+EMAIL_BACKEND = os.getenv(
+    'EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend',
+)
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'localhost')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'true').lower() in ('1', 'true', 'yes')
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '15'))
+DEFAULT_FROM_EMAIL = os.getenv(
+    'DEFAULT_FROM_EMAIL',
+    'FluxoIA <nao-responda@fluxoia.pi.gov.br>',
+)
+
 # LLM Configuration (LiteLLM / DeepSeek / OpenAI / Local Ollama)
 LLM_PROVIDER = os.getenv('LLM_PROVIDER', 'litellm')  # 'litellm' | 'openai_compatible'
 LLM_MODEL = os.getenv('LLM_MODEL', 'gemini/gemini-2.0-flash')

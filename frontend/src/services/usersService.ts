@@ -1,5 +1,6 @@
 import { apiClient } from '@/services/apiClient'
 import { tokenStorage } from '@/services/authService'
+import type { ConsultaUsuarios, PaginaUsuarios } from '@/types/admin'
 import type { Usuario } from '@/types/auth'
 
 export interface CriarUsuarioPayload {
@@ -31,8 +32,21 @@ function extractErrorMessage(data: unknown): string {
 }
 
 export const usersService = {
-  async list(): Promise<Usuario[]> {
-    return apiClient.get<Usuario[]>('/api/usuarios/')
+  search(consulta: ConsultaUsuarios): Promise<PaginaUsuarios> {
+    const parametros = new URLSearchParams({
+      page: String(consulta.pagina),
+      page_size: String(consulta.tamanhoPagina),
+      ordering: consulta.ordenacao,
+    })
+
+    if (consulta.busca.trim()) parametros.set('busca', consulta.busca.trim())
+    if (consulta.unidade !== 'todas') parametros.set('unidade', consulta.unidade)
+    if (consulta.papel !== 'todos') parametros.set('papel', consulta.papel)
+    if (consulta.status !== 'todos') {
+      parametros.set('is_active', consulta.status === 'ativo' ? 'true' : 'false')
+    }
+
+    return apiClient.get<PaginaUsuarios>(`/api/usuarios/?${parametros.toString()}`)
   },
 
   async get(id: string): Promise<Usuario> {

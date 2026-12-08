@@ -3,17 +3,25 @@ from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 import re
 from .models import (
+    ConfiguracaoSistema,
+    ConviteUsuario,
     DecisaoGovernanca,
     EntrevistaProcesso,
+    EventoAuditoria,
     ExclusaoProcesso,
     FeedbackFluxoIA,
+    HistoricoProcesso,
     NivelEdicaoFluxo,
+    Notificacao,
     OrigemVersaoBPMN,
     PapelUsuario,
     PerguntaEntrevista,
+    PrioridadeDemanda,
     Processo,
     RevisaoGovernanca,
+    StatusConvite,
     StatusProcesso,
+    TipoConvite,
     User,
     VersaoFluxoBPMN,
 )
@@ -73,9 +81,10 @@ class UserSerializer(serializers.ModelSerializer):
             'is_active',
             'criado_em',
             'atualizado_em',
+            'ultimo_acesso',
             'password',
         ]
-        read_only_fields = ['id', 'criado_em', 'atualizado_em']
+        read_only_fields = ['id', 'criado_em', 'atualizado_em', 'ultimo_acesso']
 
     def validate_matricula(self, value):
         return None if value == '' else value
@@ -107,9 +116,8 @@ class UserSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        if self.instance is None and not attrs.get('password'):
-            raise serializers.ValidationError({'password': 'A senha é obrigatória na criação do usuário.'})
-
+        # A senha é opcional na criação: quando ausente, o usuário é criado com
+        # senha inutilizável e recebe por e-mail um link de ativação.
         request = self.context.get('request')
         if (
             self.instance is not None
@@ -347,6 +355,13 @@ class ExclusaoProcessoSerializer(serializers.ModelSerializer):
 
 class ProcessoSerializer(serializers.ModelSerializer):
     criado_por_nome = serializers.CharField(source='criado_por.nome', read_only=True, default='')
+    prioridade_label = serializers.CharField(source='get_prioridade_display', read_only=True)
+    responsavel = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    responsavel_nome = serializers.CharField(source='responsavel.nome', read_only=True, default='')
     aprovado_por_nome = serializers.CharField(source='aprovado_por.nome', read_only=True, default='')
     publicado_por_nome = serializers.CharField(source='publicado_por.nome', read_only=True, default='')
     bpmn_xml_atual = serializers.SerializerMethodField()
@@ -369,9 +384,14 @@ class ProcessoSerializer(serializers.ModelSerializer):
             'legislacao',
             'etapa_atual',
             'status',
+            'prioridade',
+            'prazo',
+            'prioridade_label',
             'versao_atual',
             'criado_por',
             'criado_por_nome',
+            'responsavel',
+            'responsavel_nome',
             'aprovado_por',
             'aprovado_por_nome',
             'publicado_por',
@@ -393,6 +413,7 @@ class ProcessoSerializer(serializers.ModelSerializer):
             'codigo',
             'criado_por',
             'criado_por_nome',
+            'responsavel_nome',
             'aprovado_por',
             'aprovado_por_nome',
             'publicado_por',
@@ -416,7 +437,7 @@ class ProcessoSerializer(serializers.ModelSerializer):
         if not (
             usuario is not None
             and usuario.is_authenticated
-            and usuario.pk == instance.criado_por_id
+            and usuario.pk in (instance.criado_por_id, instance.responsavel_id)
         ):
             data.pop('entrevista', None)
         return data
@@ -499,6 +520,208 @@ class ValidarRespostaEntrevistaSerializer(serializers.Serializer):
         required=False,
         default=dict,
     )
+
+
+class ConviteUsuarioSerializer(serializers.ModelSerializer):
+    """DTO de leitura de convites/ativações exibidos no painel administrativo."""
+
+    status_efetivo = serializers.CharField(read_only=True)
+    link_ativacao = serializers.SerializerMethodField()
+    criado_por_nome = serializers.CharField(source='criado_por.nome', read_only=True, default='')
+
+    class Meta:
+        model = ConviteUsuario
+        fields = [
+            'id',
+            'tipo',
+            'nome',
+            'email',
+            'secretaria',
+            'setor',
+            'cargo',
+            'papel',
+            'status',
+            'status_efetivo',
+            'link_ativacao',
+            'criado_por_nome',
+            'criado_em',
+            'expira_em',
+            'reenviado_em',
+            'aceito_em',
+        ]
+
+    def get_link_ativacao(self, obj: ConviteUsuario) -> str:
+        from django.conf import settings
+
+        base = getattr(settings, 'FRONTEND_BASE_URL', 'http://localhost:5173').rstrip('/')
+        return f'{base}/ativar-conta?token={obj.token}'
+
+
+class ConviteUsuarioCreateSerializer(serializers.ModelSerializer):
+    """DTO de escrita para convidar um servidor (Fluxo B — pré-cadastro)."""
+
+    class Meta:
+        model = ConviteUsuario
+        fields = ['nome', 'email', 'secretaria', 'setor', 'papel', 'cargo']
+
+    def validate_nome(self, value: str) -> str:
+        if not value or not value.strip():
+            raise serializers.ValidationError('Informe o nome do servidor convidado.')
+        return value.strip()
+
+    def validate_email(self, value: str) -> str:
+        email = value.strip().lower()
+        if User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError('Já existe um usuário cadastrado com este e-mail.')
+        pendentes = ConviteUsuario.objects.filter(
+            email__iexact=email,
+            status=StatusConvite.PENDENTE,
+        )
+        if pendentes.exists():
+            raise serializers.ValidationError(
+                'Já existe um convite pendente para este e-mail. Reenvie o convite existente.'
+            )
+        return email
+
+    def validate_setor(self, value: str) -> str:
+        if not value or not value.strip():
+            raise serializers.ValidationError('Informe a unidade/setor do servidor convidado.')
+        return value.strip()
+
+
+class ConvitePublicoSerializer(serializers.ModelSerializer):
+    """DTO público usado na tela de ativação/cadastro por token."""
+
+    status_efetivo = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = ConviteUsuario
+        fields = [
+            'nome',
+            'email',
+            'secretaria',
+            'setor',
+            'cargo',
+            'papel',
+            'tipo',
+            'status_efetivo',
+            'expira_em',
+        ]
+
+
+class AceitarConviteSerializer(serializers.Serializer):
+    """DTO de conclusão do fluxo de convite/ativação."""
+
+    token = serializers.CharField(max_length=64)
+    password = serializers.CharField(write_only=True, validators=[validate_password])
+    cpf = serializers.CharField(required=False, allow_blank=True, max_length=14)
+    matricula = serializers.CharField(required=False, allow_blank=True, max_length=50)
+    telefone = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    cargo = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    setor = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    secretaria = serializers.CharField(required=False, allow_blank=True, max_length=120)
+
+
+class EventoAuditoriaSerializer(serializers.ModelSerializer):
+    """DTO de leitura da trilha de auditoria."""
+
+    categoria_label = serializers.CharField(source='get_categoria_display', read_only=True)
+
+    class Meta:
+        model = EventoAuditoria
+        fields = [
+            'id',
+            'categoria',
+            'categoria_label',
+            'acao',
+            'descricao',
+            'ator_email',
+            'alvo_email',
+            'ip',
+            'metadados',
+            'criado_em',
+        ]
+
+
+class ConfiguracaoSistemaSerializer(serializers.ModelSerializer):
+    """DTO de leitura/escrita das configurações globais do sistema."""
+
+    class Meta:
+        model = ConfiguracaoSistema
+        fields = [
+            'nome_instituicao',
+            'sigla_orgao',
+            'email_remetente',
+            'dominio_institucional',
+            'exigir_email_institucional',
+            'permitir_autocadastro',
+            'notificacoes_email',
+            'dias_expiracao_convite',
+            'atualizado_em',
+        ]
+        read_only_fields = ['atualizado_em']
+
+    def validate_dias_expiracao_convite(self, value: int) -> int:
+        if value < 1 or value > 90:
+            raise serializers.ValidationError('A validade do convite deve ficar entre 1 e 90 dias.')
+        return value
+
+
+class PerfilAcessoSerializer(serializers.Serializer):
+    """DTO do catálogo de perfis de acesso (RBAC)."""
+
+    valor = serializers.CharField()
+    rotulo = serializers.CharField()
+    descricao = serializers.CharField()
+    permissoes = serializers.ListField(child=serializers.CharField())
+    total_usuarios = serializers.IntegerField()
+
+
+class HistoricoProcessoSerializer(serializers.ModelSerializer):
+    """DTO da trilha de auditoria do processo."""
+
+    tipo_label = serializers.CharField(source='get_tipo_display', read_only=True)
+    autor_papel_label = serializers.SerializerMethodField()
+
+    class Meta:
+        model = HistoricoProcesso
+        fields = [
+            'id',
+            'tipo',
+            'tipo_label',
+            'descricao',
+            'autor',
+            'autor_nome',
+            'autor_papel',
+            'autor_papel_label',
+            'metadados',
+            'criado_em',
+        ]
+
+    def get_autor_papel_label(self, obj: HistoricoProcesso) -> str:
+        return dict(PapelUsuario.choices).get(obj.autor_papel, '')
+
+
+class NotificacaoSerializer(serializers.ModelSerializer):
+    """DTO da caixa de notificações do usuário autenticado."""
+
+    processo_id = serializers.UUIDField(source='processo.id', read_only=True, default=None)
+    processo_nome = serializers.CharField(source='processo.nome', read_only=True, default='')
+
+    class Meta:
+        model = Notificacao
+        fields = [
+            'id',
+            'categoria',
+            'titulo',
+            'mensagem',
+            'processo_id',
+            'processo_nome',
+            'lida',
+            'criado_em',
+        ]
+        read_only_fields = ['id', 'categoria', 'titulo', 'mensagem', 'criado_em']
+
 
 
 

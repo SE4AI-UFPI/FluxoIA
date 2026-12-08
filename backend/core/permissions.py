@@ -23,6 +23,17 @@ class IsAdminOrSelf(BasePermission):
         return obj.id == request.user.id
 
 
+class IsAdmin(BasePermission):
+    """Restringe o acesso a usuários com papel de Administrador."""
+
+    def has_permission(self, request, view):
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and request.user.papel == PapelUsuario.ADMIN
+        )
+
+
 class IsAdminOrReadOnly(BasePermission):
     """
     Permite leitura (GET, HEAD, OPTIONS) para qualquer usuário autenticado,

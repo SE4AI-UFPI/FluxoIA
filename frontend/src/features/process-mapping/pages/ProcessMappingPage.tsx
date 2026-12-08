@@ -42,6 +42,7 @@ const EMPTY_USER: Usuario = {
   is_active: false,
   criado_em: '',
   atualizado_em: '',
+  ultimo_acesso: null,
 }
 
 export function ProcessMappingPage() {

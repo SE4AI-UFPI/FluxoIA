@@ -10,6 +10,11 @@ env/
 .coverage
 htmlcov/
 
+# Logs de execução
+*.log
+backend/logs/
+logs/
+
 # Node / Frontend
 node_modules/
 dist/

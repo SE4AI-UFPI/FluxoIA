@@ -70,5 +70,12 @@ if systemctl is-active --quiet nginx; then
 else
     echo "    [AVISO] Nginx não está ativo."
 fi
-
+# 5. Agendar a verificação diária de prazos das demandas
+echo "==> Configurando agendamento diário de prazos (verificar_prazos)..."
+mkdir -p "${PROJECT_ROOT}/backend/logs"
+CRON_MARCADOR="manage.py verificar_prazos"
+CRON_LINHA="0 7 * * * cd ${PROJECT_ROOT} && ${PROJECT_ROOT}/backend/venv/bin/python backend/manage.py verificar_prazos >> ${PROJECT_ROOT}/backend/logs/verificar_prazos.log 2>&1"
+# Recria apenas a entrada do FluxoIA para manter o agendamento idempotente.
+( crontab -l 2>/dev/null | grep -v "${CRON_MARCADOR}" || true; echo "${CRON_LINHA}" ) | crontab -
+echo "    Cron diÃ¡rio configurado para 07:00 (log: backend/logs/verificar_prazos.log)."
 echo "==> Deploy concluído com sucesso!"

@@ -3,6 +3,7 @@ import type { PapelUsuario, Usuario } from '@/types/auth'
 
 export type MenuId =
   | 'dashboard'
+  | 'new-demand'
   | 'process-map'
   | 'bpmn-viewer'
   | 'governance'
@@ -11,9 +12,16 @@ export type MenuId =
   | 'reports'
   | 'user-management'
   | 'interview-questions'
+  | 'admin-profiles'
+  | 'admin-sectors'
+  | 'admin-audit'
+  | 'admin-settings'
+
+export type MenuSection = 'sistema' | 'administracao'
 
 export type MenuPermission =
   | 'dashboard:view'
+  | 'demands:create'
   | 'processes:create'
   | 'processes:view'
   | 'governance:validate'
@@ -28,6 +36,7 @@ export interface MenuConfigItem {
   path: string
   icon: LucideIcon
   permission: MenuPermission
+  section?: MenuSection
   end?: boolean
 }
 

@@ -1,6 +1,7 @@
 import uuid
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
 from django.db import models
+from django.utils import timezone
 
 
 class PapelUsuario(models.TextChoices):
@@ -81,6 +82,7 @@ class User(AbstractBaseUser):
     is_active = models.BooleanField('ativo', default=True)
     criado_em = models.DateTimeField('criado em', auto_now_add=True)
     atualizado_em = models.DateTimeField('atualizado em', auto_now=True)
+    ultimo_acesso = models.DateTimeField('último acesso', null=True, blank=True)
 
     objects = UserManager()
 
@@ -102,11 +104,18 @@ class StatusProcesso(models.TextChoices):
     EM_ENTREVISTA = 'em_entrevista', 'Em Entrevista'
     EM_MODELAGEM = 'em_modelagem', 'Em Modelagem BPMN'
     EM_AVALIACAO = 'em_avaliacao', 'Em Avaliação'
-    AGUARDANDO_VALIDACAO = 'aguardando_validacao', 'Aguardando Validação do Gestor'
-    AJUSTES_SOLICITADOS = 'ajustes_solicitados', 'Ajustes Solicitados'
-    APROVADO = 'aprovado', 'Homologado pela Supervisão'
-    PUBLICADO = 'publicado', 'Publicado'
+    AGUARDANDO_VALIDACAO = 'aguardando_validacao', 'Aguardando Validação do Supervisor'
+    AJUSTES_SOLICITADOS = 'ajustes_solicitados', 'Em Correção'
+    APROVADO = 'aprovado', 'Homologado pelo Supervisor'
+    PUBLICADO = 'publicado', 'Validado'
     EXCLUIDO = 'excluido', 'Excluído'
+
+
+class PrioridadeDemanda(models.TextChoices):
+    BAIXA = 'baixa', 'Baixa'
+    MEDIA = 'media', 'Média'
+    ALTA = 'alta', 'Alta'
+    URGENTE = 'urgente', 'Urgente'
 
 
 class Processo(models.Model):
@@ -125,11 +134,26 @@ class Processo(models.Model):
         choices=StatusProcesso.choices,
         default=StatusProcesso.RASCUNHO,
     )
+    prioridade = models.CharField(
+        'prioridade',
+        max_length=10,
+        choices=PrioridadeDemanda.choices,
+        default=PrioridadeDemanda.MEDIA,
+    )
+    prazo = models.DateField('prazo de entrega', null=True, blank=True)
     versao_atual = models.CharField('versão atual', max_length=20, default='1.0')
     criado_por = models.ForeignKey(
         User,
         on_delete=models.PROTECT,
         related_name='processos_criados',
+    )
+    responsavel = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='processos_atribuidos',
+        help_text='Usuário operacional encarregado de executar o mapeamento.',
     )
     aprovado_por = models.ForeignKey(
         User,
@@ -431,6 +455,285 @@ class LogValidacaoRespostaEntrevista(models.Model):
 
     def __str__(self) -> str:
         return f'[{self.status}] {self.chave_pergunta} ({self.processo_nome or "Sem nome"})'
+
+
+class TipoConvite(models.TextChoices):
+    CONVITE = 'convite', 'Convite de cadastro'
+    ATIVACAO = 'ativacao', 'Ativação de conta'
+
+
+class StatusConvite(models.TextChoices):
+    PENDENTE = 'pendente', 'Pendente'
+    ACEITO = 'aceito', 'Aceito'
+    EXPIRADO = 'expirado', 'Expirado'
+    CANCELADO = 'cancelado', 'Cancelado'
+
+
+class ConviteUsuario(models.Model):
+    """
+    Convite ou token de ativação enviado por e-mail ao servidor.
+
+    - ``tipo=convite``: pré-cadastro. O servidor completa os próprios dados.
+    - ``tipo=ativacao``: o administrador já criou a conta e o servidor apenas define a senha.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tipo = models.CharField(
+        'tipo',
+        max_length=20,
+        choices=TipoConvite.choices,
+        default=TipoConvite.CONVITE,
+    )
+    nome = models.CharField('nome', max_length=150)
+    email = models.EmailField('e-mail institucional')
+    secretaria = models.CharField('órgão ou secretaria', max_length=120, blank=True, default='')
+    setor = models.CharField('setor ou unidade', max_length=120, blank=True, default='')
+    cargo = models.CharField('cargo ou função', max_length=120, blank=True, default='')
+    papel = models.CharField(
+        'perfil de acesso',
+        max_length=20,
+        choices=PapelUsuario.choices,
+        default=PapelUsuario.OPERACIONAL,
+    )
+    token = models.CharField('token seguro', max_length=64, unique=True)
+    status = models.CharField(
+        'status',
+        max_length=20,
+        choices=StatusConvite.choices,
+        default=StatusConvite.PENDENTE,
+    )
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='convites_ativacao',
+        verbose_name='usuário vinculado',
+    )
+    criado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='convites_criados',
+        verbose_name='criado por',
+    )
+    criado_em = models.DateTimeField('data de envio', auto_now_add=True)
+    expira_em = models.DateTimeField('data de expiração')
+    reenviado_em = models.DateTimeField('último reenvio', null=True, blank=True)
+    aceito_em = models.DateTimeField('aceito em', null=True, blank=True)
+
+    class Meta:
+        db_table = 'convites_usuario'
+        verbose_name = 'convite de usuário'
+        verbose_name_plural = 'convites de usuário'
+        ordering = ['-criado_em']
+
+    @property
+    def expirado(self) -> bool:
+        return self.expira_em <= timezone.now()
+
+    @property
+    def status_efetivo(self) -> str:
+        if self.status == StatusConvite.PENDENTE and self.expirado:
+            return StatusConvite.EXPIRADO
+        return self.status
+
+    def __str__(self) -> str:
+        return f'{self.nome} <{self.email}> ({self.get_status_display()})'
+
+
+class CategoriaEvento(models.TextChoices):
+    AUTENTICACAO = 'autenticacao', 'Autenticação'
+    USUARIOS = 'usuarios', 'Usuários'
+    CONVITES = 'convites', 'Convites'
+    GOVERNANCA = 'governanca', 'Governança'
+    SISTEMA = 'sistema', 'Sistema'
+
+
+class EventoAuditoria(models.Model):
+    """Trilha de auditoria de acessos e ações administrativas."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    categoria = models.CharField('categoria', max_length=20, choices=CategoriaEvento.choices)
+    acao = models.CharField('ação', max_length=60)
+    descricao = models.CharField('descrição', max_length=255)
+    ator = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='eventos_auditoria',
+        verbose_name='autor',
+    )
+    ator_email = models.CharField('e-mail do autor', max_length=254, blank=True, default='')
+    alvo_email = models.CharField('e-mail do alvo', max_length=254, blank=True, default='')
+    ip = models.GenericIPAddressField('endereço IP', null=True, blank=True)
+    metadados = models.JSONField('metadados', default=dict, blank=True)
+    criado_em = models.DateTimeField('criado em', auto_now_add=True)
+
+    class Meta:
+        db_table = 'eventos_auditoria'
+        verbose_name = 'evento de auditoria'
+        verbose_name_plural = 'eventos de auditoria'
+        ordering = ['-criado_em']
+        indexes = [
+            models.Index(fields=['categoria', '-criado_em']),
+            models.Index(fields=['-criado_em']),
+        ]
+
+    def __str__(self) -> str:
+        return f'[{self.categoria}] {self.acao} — {self.descricao}'
+
+
+class ConfiguracaoSistema(models.Model):
+    """Configurações administrativas globais (registro único, pk=1)."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    nome_instituicao = models.CharField(
+        'nome da instituição',
+        max_length=150,
+        default='FluxoIA — Governo do Estado do Piauí',
+    )
+    sigla_orgao = models.CharField('sigla do órgão', max_length=60, blank=True, default='')
+    email_remetente = models.EmailField(
+        'e-mail remetente',
+        default='nao-responda@fluxoia.pi.gov.br',
+    )
+    dominio_institucional = models.CharField(
+        'domínio institucional',
+        max_length=120,
+        blank=True,
+        default='pi.gov.br',
+        help_text='Ex.: pi.gov.br',
+    )
+    exigir_email_institucional = models.BooleanField(
+        'exigir e-mail institucional',
+        default=True,
+    )
+    permitir_autocadastro = models.BooleanField('permitir autocadastro', default=True)
+    notificacoes_email = models.BooleanField('enviar notificações por e-mail', default=True)
+    dias_expiracao_convite = models.PositiveSmallIntegerField(
+        'validade do convite (dias)',
+        default=7,
+    )
+    atualizado_em = models.DateTimeField('atualizado em', auto_now=True)
+    atualizado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='configuracoes_atualizadas',
+        verbose_name='atualizado por',
+    )
+
+    class Meta:
+        db_table = 'configuracoes_sistema'
+        verbose_name = 'configuração do sistema'
+        verbose_name_plural = 'configurações do sistema'
+
+    @classmethod
+    def carregar(cls) -> 'ConfiguracaoSistema':
+        configuracao, _ = cls.objects.get_or_create(pk=1)
+        return configuracao
+
+    def save(self, *args, **kwargs):
+        self.id = 1
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.nome_instituicao
+
+
+class TipoEventoProcesso(models.TextChoices):
+    CRIACAO = 'criacao', 'Criação da demanda'
+    ATRIBUICAO = 'atribuicao', 'Responsável atribuído'
+    ALTERACAO = 'alteracao', 'Alteração realizada'
+    ENVIO = 'envio', 'Enviado para supervisão'
+    CORRECAO = 'correcao', 'Correção solicitada'
+    HOMOLOGACAO = 'homologacao', 'Homologação do supervisor'
+    VALIDACAO = 'validacao', 'Validação do coordenador'
+    EXCLUSAO = 'exclusao', 'Exclusão'
+
+
+class HistoricoProcesso(models.Model):
+    """Registro imutável de cada evento do fluxo hierárquico de aprovação."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    processo = models.ForeignKey(
+        Processo,
+        on_delete=models.CASCADE,
+        related_name='historico',
+    )
+    tipo = models.CharField('tipo', max_length=20, choices=TipoEventoProcesso.choices)
+    descricao = models.TextField('descrição')
+    autor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='eventos_processo',
+        verbose_name='autor da ação',
+    )
+    autor_nome = models.CharField('nome do autor', max_length=150, blank=True, default='')
+    autor_papel = models.CharField('perfil do autor', max_length=20, blank=True, default='')
+    metadados = models.JSONField('metadados', default=dict, blank=True)
+    criado_em = models.DateTimeField('registrado em', auto_now_add=True)
+
+    class Meta:
+        db_table = 'historico_processos'
+        verbose_name = 'evento do histórico do processo'
+        verbose_name_plural = 'eventos do histórico do processo'
+        ordering = ['criado_em']
+        indexes = [models.Index(fields=['processo', 'criado_em'])]
+
+    def __str__(self) -> str:
+        return f'{self.get_tipo_display()} — {self.processo_id}'
+
+
+class CategoriaNotificacao(models.TextChoices):
+    FLUXO = 'fluxo', 'Fluxo de aprovação'
+    CONVITE = 'convite', 'Convite'
+    SISTEMA = 'sistema', 'Sistema'
+
+
+class Notificacao(models.Model):
+    """Caixa de entrada interna do usuário, espelhada por e-mail quando habilitado."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    destinatario = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='notificacoes',
+    )
+    categoria = models.CharField(
+        'categoria',
+        max_length=20,
+        choices=CategoriaNotificacao.choices,
+        default=CategoriaNotificacao.FLUXO,
+    )
+    titulo = models.CharField('título', max_length=150)
+    mensagem = models.TextField('mensagem')
+    processo = models.ForeignKey(
+        Processo,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='notificacoes',
+    )
+    lida = models.BooleanField('lida', default=False)
+    criado_em = models.DateTimeField('criada em', auto_now_add=True)
+
+    class Meta:
+        db_table = 'notificacoes'
+        verbose_name = 'notificação'
+        verbose_name_plural = 'notificações'
+        ordering = ['-criado_em']
+        indexes = [models.Index(fields=['destinatario', 'lida', '-criado_em'])]
+
+    def __str__(self) -> str:
+        return f'{self.titulo} → {self.destinatario_id}'
+
 
 
 

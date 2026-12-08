@@ -87,8 +87,8 @@ class TestUsersAndAuth:
         # List + Filtro por papel
         list_res = self.client.get('/api/usuarios/?papel=coordenador')
         assert list_res.status_code == 200
-        assert len(list_res.data) == 1
-        assert list_res.data[0]['email'] == 'coord.ceu@sdu.pi.gov.br'
+        assert list_res.data['count'] == 1
+        assert list_res.data['results'][0]['email'] == 'coord.ceu@sdu.pi.gov.br'
 
         # Update
         upd_res = self.client.patch(
@@ -176,7 +176,7 @@ class TestUsersAndAuth:
 
         list_res = self.client.get('/api/usuarios/')
         assert list_res.status_code == 200
-        assert [user['id'] for user in list_res.data] == [str(u1.id)]
+        assert [user['id'] for user in list_res.data['results']] == [str(u1.id)]
 
         # Usuário comum não pode criar usuários via /api/usuarios/
         res_create = self.client.post(

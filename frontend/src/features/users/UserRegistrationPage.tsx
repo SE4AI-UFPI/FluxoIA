@@ -21,6 +21,7 @@ import { Label } from '@/components/ui/label'
 import { SETORES_INSTITUCIONAIS } from '@/constants/institutionalSectors'
 import { useAuth } from '@/contexts/AuthContext'
 import { fetchProcessosFromApi } from '@/features/process-mapping/services/process.service'
+import { adminService } from '@/services/adminService'
 import { usersService, type CriarUsuarioPayload } from '@/services/usersService'
 
 type PerfilCadastro = CriarUsuarioPayload['papel']
@@ -249,16 +250,13 @@ export function UserRegistrationPage() {
   // para que qualquer setor já utilizado apareça automaticamente no <select>.
   React.useEffect(() => {
     let active = true
-    Promise.allSettled([usersService.list(), fetchProcessosFromApi()]).then(
-      ([usersRes, processosRes]) => {
+    Promise.allSettled([adminService.setores(), fetchProcessosFromApi()]).then(
+      ([setoresRes, processosRes]) => {
         if (!active) return
         const dynamicSectors: string[] = []
-        if (usersRes.status === 'fulfilled') {
-          for (const item of usersRes.value) {
-            if (item.setor?.trim()) dynamicSectors.push(item.setor.trim())
-            for (const linked of item.setores_vinculados ?? []) {
-              if (linked?.trim()) dynamicSectors.push(linked.trim())
-            }
+        if (setoresRes.status === 'fulfilled') {
+          for (const linha of setoresRes.value) {
+            if (linha.setor?.trim()) dynamicSectors.push(linha.setor.trim())
           }
         }
         if (processosRes.status === 'fulfilled') {
@@ -349,11 +347,7 @@ export function UserRegistrationPage() {
       setError('Selecione ou informe o setor de atuação para o perfil selecionado.')
       return
     }
-    if (!isEditing && !form.password) {
-      setError('Informe a senha inicial do usuário.')
-      return
-    }
-    if (!isEditing && form.password.length < 8) {
+    if (!isEditing && form.password && form.password.length < 8) {
       setError('A senha deve ter no mínimo 8 caracteres.')
       return
     }
@@ -389,19 +383,28 @@ export function UserRegistrationPage() {
         const updated = await usersService.update(id, updatePayload)
         navigate('/usuarios', { state: { updatedUserName: updated.nome } })
       } else {
+        // A senha só vai no payload quando informada: sem ela o backend cria a
+        // conta com senha inutilizável e dispara o e-mail de ativação.
+        const { password: senhaInicial, ...dadosBase } = form
         const payload: CriarUsuarioPayload = {
-          ...form,
+          ...dadosBase,
           nome: form.nome.trim(),
           cpf: form.cpf.replace(/\D/g, ''),
           email: form.email.trim().toLowerCase(),
           secretaria: form.secretaria.trim(),
           setor: primarySector,
           setores_vinculados: linkedSectors,
-          password: form.password,
+          ...(senhaInicial.trim() ? { password: senhaInicial.trim() } : {}),
         }
         const created = await usersService.create(payload)
         setForm(INITIAL_FORM)
-        navigate('/usuarios', { state: { createdUserName: created.nome } })
+        navigate('/usuarios', {
+          state: form.password.trim()
+            ? { createdUserName: created.nome }
+            : {
+                invitedUserMessage: `Usuário ${created.nome} cadastrado. E-mail de ativação enviado.`,
+              },
+        })
       }
     } catch (submitError) {
       setError(
@@ -459,7 +462,7 @@ export function UserRegistrationPage() {
 
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wider text-fx-cinza">
-            Gestão de usuários
+            Fluxo A · Cadastro Direto
           </p>
           <h1 className="font-serif text-3xl font-semibold leading-tight text-fx-marinho">
             {isEditing ? `Editar Usuário: ${form.nome || '...'}` : 'Cadastrar Novo Usuário'}
@@ -467,7 +470,7 @@ export function UserRegistrationPage() {
           <p className="max-w-3xl text-sm leading-relaxed text-fx-cinza">
             {isEditing
               ? 'Atualize os dados funcionais, perfil de acesso e escopo de atuação do usuário.'
-              : 'Cadastre um novo usuário e defina seu nível de acesso e escopo de atuação dentro da plataforma.'}
+              : 'O administrador cria a conta completa. Se a senha inicial não for informada, o sistema envia automaticamente um e-mail de ativação com link seguro.'}
           </p>
         </div>
 
@@ -572,12 +575,15 @@ export function UserRegistrationPage() {
               </div>
               <TextField
                 id="password"
-                label={isEditing ? 'Nova Senha (opcional)' : 'Senha inicial'}
-                placeholder={isEditing ? 'Deixe em branco para manter a senha atual' : 'Mínimo de 8 caracteres'}
+                label={isEditing ? 'Nova Senha (opcional)' : 'Senha inicial (opcional)'}
+                placeholder={
+                  isEditing
+                    ? 'Deixe em branco para manter a senha atual'
+                    : 'Deixe em branco para enviar e-mail de ativação'
+                }
                 type="password"
                 value={form.password}
                 onChange={(value) => updateField('password', value)}
-                required={!isEditing}
                 autoComplete="new-password"
               />
             </CardContent>

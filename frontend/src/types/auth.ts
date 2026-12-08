@@ -27,6 +27,7 @@ export interface Usuario {
   is_active: boolean
   criado_em: string
   atualizado_em: string
+  ultimo_acesso: string | null
 }
 
 export interface LoginPayload {

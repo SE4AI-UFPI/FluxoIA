@@ -4,7 +4,15 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { DashboardPlaceholder } from '@/pages/DashboardPlaceholder'
 import { LoginPage } from '@/pages/LoginPage'
 import { UserRegistrationPage } from '@/features/users/UserRegistrationPage'
-import { UsersManagementPage } from '@/features/users/UsersManagementPage'
+import { AdminDashboardPage } from '@/features/admin/dashboard/AdminDashboardPage'
+import { InviteUserPage } from '@/features/admin/invites/InviteUserPage'
+import { ActivateAccountPage } from '@/features/admin/activation/ActivateAccountPage'
+import { AccessProfilesPage } from '@/features/admin/profiles/AccessProfilesPage'
+import { SectorsPage } from '@/features/admin/sectors/SectorsPage'
+import { AccessAuditPage } from '@/features/admin/audit/AccessAuditPage'
+import { SystemSettingsPage } from '@/features/admin/settings/SystemSettingsPage'
+import { NewDemandPage } from '@/features/governance/pages/NewDemandPage'
+import { NotificationsPage } from '@/features/notifications/NotificationsPage'
 import { QuestionsManagementPage } from '@/features/admin/questions/QuestionsManagementPage'
 import { canAccessMenu } from '@/features/navigation/permissions.config'
 import { Sidebar } from '@/features/navigation/sidebar'
@@ -81,7 +89,7 @@ function FinalApprovalRoute() {
 
 function BpmnViewerRoute() {
   const { user } = useAuth()
-  const podeConsultar = user ? user.papel === 'admin' || canAccessMenu(user, 'processes:view') : false
+  const podeConsultar = user ? canAccessMenu(user, 'processes:view') : false
 
   return (
     <ProtectedRoute>
@@ -107,6 +115,20 @@ function ReportsRoute({ permissao }: { permissao: 'reports:view' | 'indicators:v
         <Suspense fallback={<Fallback mensagem="Carregando relatórios..." />}>
           <SupervisorReportsPage />
         </Suspense>
+      )}
+    </ProtectedRoute>
+  )
+}
+
+function NewDemandRoute() {
+  const { user } = useAuth()
+
+  return (
+    <ProtectedRoute>
+      {user && !canAccessMenu(user, 'demands:create') ? (
+        <Navigate to="/" replace />
+      ) : (
+        <NewDemandPage />
       )}
     </ProtectedRoute>
   )
@@ -164,6 +186,7 @@ export function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/ativar-conta" element={<ActivateAccountPage />} />
           <Route
             path="/"
             element={
@@ -177,7 +200,17 @@ export function App() {
             element={
               <ProtectedRoute>
                 <AdminRoute>
-                  <UsersManagementPage />
+                  <AdminDashboardPage />
+                </AdminRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/usuarios/convite"
+            element={
+              <ProtectedRoute>
+                <AdminRoute>
+                  <InviteUserPage />
                 </AdminRoute>
               </ProtectedRoute>
             }
@@ -212,8 +245,57 @@ export function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/admin/perfis"
+            element={
+              <ProtectedRoute>
+                <AdminRoute>
+                  <AccessProfilesPage />
+                </AdminRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/setores"
+            element={
+              <ProtectedRoute>
+                <AdminRoute>
+                  <SectorsPage />
+                </AdminRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/auditoria"
+            element={
+              <ProtectedRoute>
+                <AdminRoute>
+                  <AccessAuditPage />
+                </AdminRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/configuracoes"
+            element={
+              <ProtectedRoute>
+                <AdminRoute>
+                  <SystemSettingsPage />
+                </AdminRoute>
+              </ProtectedRoute>
+            }
+          />
           <Route path="/mapear-processo" element={<ProcessMappingRoute />} />
           <Route path="/processos/novo" element={<ProcessMappingRoute />} />
+          <Route path="/demandas/nova" element={<NewDemandRoute />} />
+          <Route
+            path="/notificacoes"
+            element={
+              <ProtectedRoute>
+                <NotificationsPage />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/governanca" element={<GovernanceRoute />} />
           <Route path="/publicacao" element={<FinalApprovalRoute />} />
           <Route path="/indicadores" element={<ReportsRoute permissao="indicators:view" />} />
